@@ -1,0 +1,31 @@
+name: Campaign protocol
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  campaign-protocol:
+    name: Campaign protocol check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check campaign protocol if affected
+        run: |
+          status=0
+          git diff --quiet --no-ext-diff HEAD^1 HEAD -- \
+            src/campaign.ts src/index.ts src/workspace.ts src/storage.ts \
+            src/history.ts src/benchmark.ts test/campaign.test.ts \
+            experiments/tla .github/workflows/campaign-protocol.yml || status=$?
+          case "$status" in
+            0) echo 'Campaign protocol unchanged; TLC not needed.' ;;
+            1) sh experiments/tla/check.sh ;;
+            *) exit "$status" ;;
+          esac

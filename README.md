@@ -1,163 +1,240 @@
-# pi-workflows
+<div align="center">
 
-Agentes delegados y futuros workflows con dependencias para Pi, sin Orca.
+# 🕸️ pi-workflows
 
-**Estado:** selección manual por categorías Baja/Media/Alta y preferencias por proyecto implementadas y contrastadas con modelos reales; primera entrega de fase 9 implementada (auto opt-in, benchmark pareado y plantillas; microbenchmark real comparable completado; evaluación representativa pendiente). Fase 8 implementada y validada con modelos reales para áreas disjuntas e integración aislada secuencial; fase 7 implementada y validada con modelos reales para el alcance declarado: revisiones dinámicas aprobadas en primer y segundo plano, con versiones/invalidez de intentos y presupuestos acumulados. Fase 6 implementada: supervisor independiente para DAG con **un escritor acotado**, checks Docker y revisión, con segunda aprobación remota del parche, con políticas de cierre y reconexión; fases 1–5 completas: historial durable por proyecto, recuperación de resultados confirmados y escrituras incompletas inciertas, además de artefactos privados con SHA-256, contratos JSON, comprobaciones aprobadas en Docker local y revisor independiente. **Ejecución completada no significa cambio verificado. Nunca integra automáticamente en la rama original.** El flujo completo se probó en TUI con Docker real y agentes simulados, y después con cinco agentes reales (`gpt-6-luna`, esfuerzo `low`): verificación aprobada y evidencia contrastada independientemente. Las fases anteriores sí tienen pruebas reales de escritor/presupuestos. Los agentes lectores siguen sin sandbox del SO; no hay tope exacto de facturación ni reanudación automática. El supervisor lector/escritor se probó cerrando Pi y abriendo otro proceso con modelos simulados, y después con cinco agentes reales `gpt-6.1-sol`/`low`, Docker real, adopción y publicación aprobada ligada a hashes. Escritores/checks/revisión también funcionan en background; la publicación requiere `/workflow review` y decisión humana ligada a hashes. La recuperación también se validó con cinco agentes reales (`gpt-6.1-terra`, `low`) y posterior recarga: mismo run confirmado, vigencia actual y ningún replay. El plan completo y las puertas de salida están en [ROADMAP.md](ROADMAP.md).
+**Delegated agents and approved dependency workflows for Pi — without Orca**
 
-## Assisted N-iteration campaigns
+---
 
-`/workflow campaign new N` creates a durable, human-paced campaign ledger. `open`, `link`, `close`, `finish`, `stop`, `status` and `list` track sequential iterations, sealed verified workflow evidence and explicitly human-attested PR/merge/CI results. Ordinary per-run human approvals are unchanged; campaigns launch no agents, Git writes or network operations. See [ASSISTED-CAMPAIGNS.md](ASSISTED-CAMPAIGNS.md) for the complete command sequence and limits. This is not the autonomous capability proposed in [AUTONOMOUS-ITERATIONS.md](AUTONOMOUS-ITERATIONS.md).
+</div>
 
-## Qué hace ahora
+Pi normally does everything in one context. **pi-workflows lets it delegate focused work to separate read-only agents and run approved DAGs of readers, scoped writers, Docker checks and an independent reviewer — and you approve every step that matters.**
 
-`workflow_agent` ejecuta una tarea en un proceso Pi independiente por RPC:
+- 🔍 **Delegated agents** — one-off read-only exploration in an independent Pi process
+- 🕸️ **Dependency workflows** — 1–16 node DAGs with explicit dependencies, results and limits
+- ✋ **Human gates** — plan approval, model/effort per category, optional budgets, and a separate patch decision
+- ✍️ **Scoped writers** — up to 4 exclusive writers, 8 exact files total, each in its own private Git worktree
+- 🐳 **Isolated checks** — only approved commands, in local Docker: offline, non-root, read-only
+- 🧾 **Evidence** — SHA-256 artifacts, sealed manifests, independent review bound to exact evidence
+- 🌙 **Background runs** — an independent supervisor survives closing Pi; reconnect never approves
+- 🧭 **Bounded replanning** — opt-in DAG revisions, each with its own human approval
+- 📊 **Dashboard** — live status, tokens and cost with `/workflow` or Ctrl+Alt+W
 
-- Usa el proveedor/modelo seleccionado en la sesión principal y el directorio de trabajo actual; razonamiento `off`.
-- El contexto principal no se hereda: hay que incluir la tarea y el contexto relevante.
-- Herramientas fijas: `read`, `read_chunk`, `grep`, `find`, `ls`. Sin shell ni escritura. `read_chunk` lee archivos UTF-8 por bytes (máximo 8192 por llamada), también líneas largas; seguir nextOffset hasta totalBytes.
-- Desactiva extensiones, MCP, skills, templates y archivos de contexto **descubiertos**. Solo carga explícitamente el helper propio de solo lectura `agent-read.ts`; no el orquestador ni configuración del proyecto.
-- Ignora recursos de proyecto sujetos a confianza (`--no-approve`). Conserva la configuración global de modelos/autenticación de Pi. Un proveedor implementado únicamente por una extensión no estará disponible en el hijo.
-- `--offline` evita refrescos automáticos de catálogos; **no impide las llamadas al proveedor** necesarias para la tarea.
-- Desactiva reintentos y compactación automáticos. No reanuda conversaciones ni persiste sesiones hijas.
-- Una delegación individual o workflow activo por instancia; la llamada espera al resultado. Dentro del DAG se permiten varios nodos concurrentes. No es ejecución de fondo.
-- Deadline de 120 segundos por defecto, configurable entre 1 y 600 segundos. Cancelar, cambiar de rama o cerrar/recargar la sesión cancela el hijo.
-- Solo presenta éxito después de `agent_settled`, una respuesta final completa y estadísticas válidas. Terminar un turno o aceptar el prompt no basta.
-- Devuelve texto final y uso/coste reportado por la sesión hija. El total de coste es agregado: no hay desglose fiable por categoría. Las llamadas fallidas también pueden consumir tokens aunque no devuelvan estadísticas.
-- Limita cada registro RPC a 4 MiB y el tráfico total a 32 MiB. El delegado individual añade límites fijos: un agente, duración solicitada, 200000 tokens observados y 256 KiB de texto final. Por encima del límite se rechaza el resultado; entre 50 KB y ese límite, el texto visible se trunca a 2000 líneas/50 KB y se conserva completo en un archivo temporal privado. No hay purga propia: esos archivos permanecen hasta su eliminación o limpieza del sistema.
+> **Execution completed is not a verified change. Nothing is ever integrated automatically into your branch.**
 
-## Workflows con dependencias: `workflow_run`
+## Status
 
-Tras `/reload`, pide al agente que use `workflow_run` para proponer un plan, de solo lectura por defecto. Antes de ejecutar:
+| Area | State |
+|---|---|
+| Phases 1–5: delegation, DAG, budgets, single writer, evidence/verification, durable history and recovery | ✅ Implemented, validated with real models |
+| Phase 6: background supervisor with remote patch approval | ✅ Implemented, validated with real models |
+| Phase 7: bounded dynamic planning (foreground and background) | ✅ Implemented, validated with real models |
+| Phase 8: multiple writers with sequential isolated integration | ✅ Implemented, validated with real models |
+| Low/Medium/High categories with per-project model/effort preferences | ✅ Implemented, validated with real models |
+| Phase 9: opt-in auto, paired benchmark, plan templates | 🟡 First delivery; real comparable micro-benchmark done, representative evaluation pending |
+| Machine reboot recovery | ⏳ Deferred to the end of the project by user decision |
 
-1. **DAG aceptado tal como se propone, sin resumen en pantalla ni editor JSON.** Se guarda un documento privado `.md` fuera del repositorio y Pi indica: «Puedes revisarlo ahí». Incluye tareas, dependencias, clasificación Baja/Media/Alta y motivos, scopes, checks, límites y condiciones de ejecución. El agente propone cada `reasoning: {level: "low"|"medium"|"high", reason: "motivo breve"}` según complejidad real, no por ser lector/escritor. No se lanza un clasificador adicional. Si no encaja, cancelar y pedir otra propuesta; no editar el `.md` para cambiar la ejecución.
-2. Por cada categoría presente, Pi pregunta **modelo/proveedor** entre los disponibles/autenticados y después **effort compatible** con ese modelo. Solo pregunta por categorías usadas. Puedes usar el mismo modelo en todas o modelos distintos, y una necesidad Alta puede tener effort medium si así lo eliges. La asignación anterior del proyecto se propone primero cuando sigue disponible; siempre puedes cambiarla y siempre debes confirmarla.
-3. Tras elegir modelos/effort, Pi pregunta **«¿Activar límites de presupuesto?»**, con **No** como primera opción y selección por defecto. No desactiva los límites técnicos de agentes, duración y resultados; solo los umbrales de tokens/coste. Si eliges Sí, abre un editor pequeño con los límites numéricos sugeridos para cambiarlos. Esc en la pregunta/editor cancela sin lanzar agentes ni guardar perfiles.
-4. El mismo `.md` se actualiza con modelos/efforts efectivos, modo de presupuesto, imágenes fijadas, tarifas y condiciones completas. **Confirmación final breve**, con la ruta al documento: aceptar autoriza ese plan/configuración, no integración automática en tu rama. Ningún nodo empieza antes. Cancelar selección o confirmación no lanza agentes ni guarda elecciones; las preferencias se guardan tras aceptar, nunca autorizan futuros runs.
+Reader agents still have no OS sandbox; there is no exact billing cap and no automatic resume. Full plan and exit gates: [ROADMAP.md](ROADMAP.md). Real-model runs, hashes and usage: [docs/VALIDATION.md](docs/VALIDATION.md).
 
-### Documento de propuesta
+## Quick Start
 
-Se crea en un directorio temporal privado `pi-workflows-proposal-…/plan.md` (0700/0600), fuera del Git original. Tareas y dependencias se presentan como Markdown legible; el archivo es de consulta, no un canal de edición. Antes y después de confirmar se comprueba SHA-256; una alteración bloquea el lanzamiento. La referencia queda ligada a la aprobación de background y los bytes exactos aprobados se copian a evidencia inmutable `approval-document.txt`, incluso si luego desaparece o cambia el `.md` temporal. No hay purga automática propia del documento; no incluyas secretos.
+```bash
+# Try without installing, from the project you want to explore
+pi -e /path/to/pi-workflows/src/index.ts
 
-Solo se simplifica la propuesta inicial. La aprobación de revisiones dinámicas y la segunda confirmación de publicación conservan sus gates y detalle de evidencia; no se aceptan automáticamente.
+# Or install, then /reload in an open session
+pi install /path/to/pi-workflows
+```
 
-Ejemplo del formato interno de propuesta (no se abre para editar durante la selección):
+Then ask, for example: *"Use workflow_agent to find the parser and its tests; return paths and findings without modifying anything."* The model may call:
+
+```json
+{ "task": "Find the parser and its tests. Return paths and explain how they connect. Do not run or modify files.", "timeoutSeconds": 120 }
+```
+
+To uninstall: `pi remove /path/to/pi-workflows` and `/reload`.
+
+## Features
+
+| Tool / feature | What happens |
+|---|---|
+| 🔍 **`workflow_agent`** | One read-only delegated agent; session model, effort `off`; waits for the result |
+| 🕸️ **`workflow_run`** | Proposes a DAG; you approve plan, profiles, budget; host runs it with evidence |
+| 📥 **`workflow_result`** | Reads a background job's final result and usage (usage imported at most once) |
+| 🤖 **`workflow_auto`** | Opt-in router (`/workflow auto on`): one reader, or 2–4 readers + synthesis, through the same approval |
+| 📋 **Assisted campaigns** | Human-paced ledger for N sequential iterations — see [ASSISTED-CAMPAIGNS.md](ASSISTED-CAMPAIGNS.md) |
+| 📊 **Dashboard** | `/workflow` or Ctrl+Alt+W; live widget, per-node usage, cancel with **c + Enter** |
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `/workflow` | Open the dashboard (also **Ctrl+Alt+W**) |
+| `/workflow history` | Reload confirmed results of this project's runs |
+| `/workflow list` | List background jobs |
+| `/workflow inspect job-…` | Inspect a background job |
+| `/workflow reconnect job-…` | Explicitly adopt control of a job (never approves anything) |
+| `/workflow cancel job-…` | Cancel a job this instance controls |
+| `/workflow review job-…` | Human decision on a background patch, bound to exact evidence |
+| `/workflow revise job-…` | Human decision on a background DAG revision |
+| `/workflow auto on\|off\|status` | Opt-in auto routing for this session only |
+| `/workflow assess run-ID` | Record a human rating for a benchmarked run |
+| `/workflow benchmark CASE` | Compare tagged runs of a benchmark case |
+| `/workflow reuse run-ID` | Turn a verified run's plan into an editable template (no execution) |
+| `/workflow campaign …` | Assisted campaigns: `new N`, `open`, `link`, `close`, `finish`, `stop`, `status`, `list` |
+
+## Delegated agent: `workflow_agent`
+
+Runs one task in an independent Pi process over RPC.
+
+| Property | Behavior |
+|---|---|
+| **Model** | The session's provider/model, current working directory, reasoning `off` |
+| **Context** | Not inherited: include the task and all relevant context |
+| **Tools** | Fixed: `read`, `read_chunk`, `grep`, `find`, `ls`. No shell, no writes |
+| **`read_chunk`** | Reads UTF-8 by byte offset (≤ 8192 bytes/call), including very long lines; follow `nextOffset` to `totalBytes` |
+| **Discovery** | Discovered extensions, MCP, skills, templates and context files are disabled; only the trusted `agent-read.ts` helper loads |
+| **Trust** | Trust-gated project resources ignored (`--no-approve`); global model/auth config kept. Extension-only providers are unavailable |
+| **Network** | `--offline` stops catalog refreshes, **not** provider calls |
+| **Session** | No auto-retry, no auto-compaction, no resume, child sessions not persisted |
+| **Concurrency** | One delegation or active workflow per instance; the call waits. Not background |
+| **Deadline** | 120 s by default, 1–600 s. Cancel, branch change, or session close/reload kills the child |
+| **Success** | Only after `agent_settled`, a complete final reply and valid stats |
+| **Result** | Final text plus usage/cost reported by the child (aggregate, no reliable per-category split). Failed calls may consume tokens without stats |
+| **Limits** | 4 MiB per RPC record, 32 MiB total traffic; 1 agent, 200,000 observed tokens, 256 KiB final text. 50 KB–256 KiB: visible text truncated to 2000 lines/50 KB, full text in a private temp file (no purge) |
+
+## Workflows: `workflow_run`
+
+After `/reload`, ask the agent to propose a plan with `workflow_run` (read-only by default). Before anything runs:
+
+1. **The DAG is accepted as proposed — no on-screen summary or JSON editor.** A private Markdown document is written outside the repository and Pi says where. It contains tasks, dependencies, Low/Medium/High classification with reasons, scopes, checks, limits and run conditions. The agent classifies each node with `reasoning: {level, reason}` by real complexity, not by role; no extra classifier runs. If it doesn't fit, cancel and ask for another proposal — editing the `.md` does not change execution.
+2. **Per category present**, Pi asks for a **provider/model** (available and authenticated) and then a **compatible effort**. Same model for all or different ones; a High need may get medium effort if you choose. The project's last assignment is offered first when still available, and must always be confirmed.
+3. **"Enable budget limits?"** — **No** is first and the default. It never disables technical limits (agents, duration, result bytes), only token/cost thresholds. **Yes** opens a small editor with suggested values. Esc cancels without launching agents or saving profiles.
+4. The same `.md` is updated with effective models/efforts, budget mode, pinned images, rates and conditions. A **short final confirmation** authorizes that plan and configuration — not automatic integration. No node starts before it. Cancelling saves nothing; preferences are saved after accepting and never authorize future runs.
+
+Only the initial proposal is simplified: dynamic revisions and the patch decision keep their full gates and evidence.
+
+### Proposal document
+
+Created in a private temp directory `pi-workflows-proposal-…/plan.md` (`0700`/`0600`), outside the Git repository. It is for reading, not an edit channel. SHA-256 is checked before and after confirmation; tampering blocks the launch. The approved bytes are copied into immutable `approval-document.txt` evidence. No automatic purge — do not include secrets.
+
+Internal proposal format (not opened for editing):
 
 ```json
 {
-  "title": "Explorar implementación y pruebas",
+  "title": "Explore implementation and tests",
   "defaultEffort": "off",
   "concurrency": 2,
   "nodes": [
-    { "id": "code", "title": "Implementación", "task": "Localiza los puntos de entrada y módulos principales.", "expectedResult": "Rutas y responsabilidades con evidencia.", "dependsOn": [], "reasoning": {"level":"low","reason":"Localizar entradas conocidas sin diseñar cambios."} },
-    { "id": "tests", "title": "Pruebas", "task": "Localiza las pruebas existentes y explica qué cubren sin ejecutarlas.", "expectedResult": "Rutas, cobertura observada y lagunas.", "dependsOn": [], "reasoning": {"level":"medium","reason":"Relacionar pruebas con comportamientos y lagunas."} },
-    { "id": "summary", "title": "Síntesis", "task": "Sintetiza los hallazgos de las dependencias y distingue hechos de hipótesis.", "expectedResult": "Resumen contrastable con referencias.", "dependsOn": ["code", "tests"], "reasoning": {"level":"medium","reason":"Contrastar hallazgos y separar hechos de hipótesis."} }
+    { "id": "code", "title": "Implementation", "task": "Find entry points and main modules.", "expectedResult": "Paths and responsibilities with evidence.", "dependsOn": [], "reasoning": {"level":"low","reason":"Locate known entry points without designing changes."} },
+    { "id": "tests", "title": "Tests", "task": "Find existing tests and explain what they cover without running them.", "expectedResult": "Paths, observed coverage and gaps.", "dependsOn": [], "reasoning": {"level":"medium","reason":"Relate tests to behaviors and gaps."} },
+    { "id": "summary", "title": "Synthesis", "task": "Synthesize dependency findings, separating facts from hypotheses.", "expectedResult": "Checkable summary with references.", "dependsOn": ["code", "tests"], "reasoning": {"level":"medium","reason":"Cross-check findings."} }
   ]
 }
 ```
 
-La categoría describe la necesidad estimada; `effort` es una selección humana independiente, filtrada por compatibilidad con el modelo. El plan confirmado contiene `profiles` con un `{provider, model, effort}` por categoría presente. El DAG resuelve cada nodo con esa tabla, sin overrides arbitrarios de modelo/effort. Cambiar `/model`, esfuerzo de sesión o preferencias después no modifica el run ni sus nodos pendientes; no se cambia la sesión principal.
+The category describes estimated need; `effort` is an independent human choice filtered by model compatibility. The confirmed plan holds `profiles` with one `{provider, model, effort}` per category present; each node resolves through that table, with no arbitrary per-node overrides. Changing `/model`, session effort or preferences later does not affect the run.
 
-### Preferencias de modelo/effort por proyecto
+### Per-project model/effort preferences
 
-Se guardan solo proveedor, ID de modelo y effort, **sin credenciales**, en `<agentDir>/workflows/preferences/<SHA256 del cwd canónico>/<low|medium|high>.json` (directorios 0700, archivos 0600). Proyecto usa el mismo cwd canónico que el historial; subdirectorios distintos tienen namespaces distintos y aliases del mismo directorio coinciden. Cada categoría se actualiza atómicamente; otras categorías conservan sus preferencias. Son configuración de propuesta, no memoria/skills aprendidas ni autorización. No hay preferencias globales entre repositorios ni caché de consentimiento.
+| Property | Behavior |
+|---|---|
+| **Stored** | Provider, model ID and effort only — **no credentials** — in `<agentDir>/workflows/preferences/<SHA256 of canonical cwd>/<low\|medium\|high>.json` (`0700`/`0600`) |
+| **Scope** | Per canonical cwd (same as history); subdirectories are separate, aliases match. No global preferences, no consent cache |
+| **Updates** | Atomic per category; other categories keep theirs. Suggestions only, never authorization |
+| **Unavailable** | Missing model or incompatible effort → warning and a new selection; never silently substituted. Corrupt/non-private files are ignored with a warning |
+| **Save failure** | Blocks starting agents; an interrupted multi-category save may keep some confirmed choices, still as suggestions |
+| **Legacy plans** | Plans/history without `profiles` keep their common model and `defaultEffort`/`effort`. A DAG without `reasoning` gets a **provisional** classification from the old effort, marked as such; cancel and re-propose to correct it |
 
-En el siguiente workflow se propone primero el modelo recordado y su effort. Si el modelo ya no está disponible/autenticado o ese effort dejó de ser compatible, se avisa y se exige otra selección: nunca se sustituye silenciosamente. Si una preferencia está corrupta/no es privada, se avisa y no se aplica. Un fallo al guardar tras la confirmación impide iniciar agentes; si se interrumpe la escritura de varias categorías, puede quedar guardada una parte de las elecciones ya confirmadas, siempre como sugerencias. El último archivo confirmado de cada categoría es la propuesta vigente.
+Logs, dashboard and results expose category, per-node model and requested/effective effort; `details.profiles` holds the table. `workflow_agent` is unchanged (session model, effort off).
 
-Compatibilidad: los historiales y planes anteriores sin `profiles` conservan modelo común y `defaultEffort`/`effort` originales. Al proponer hoy un plan antiguo o un DAG sin `reasoning`, la UI añade una clasificación **provisional basada en el effort anterior**, marcada como provisional en el documento; para corregirla se cancela y se pide otra propuesta. No finge un análisis semántico nuevo. Con perfiles aprobados, `defaultEffort`/provider/model de nivel superior son campos legacy, no la asignación efectiva. Los registros/dashboard/resultados exponen categoría, modelo por nodo y effort solicitado/efectivo; `details.profiles` recoge la tabla. `workflow_agent` ligero no cambia: sigue usando el modelo de sesión y effort off.
+### DAG limits and failures
 
-Validación de esta ampliación: tipos y **270 tests con Docker**, incluidos modelos/efforts distintos, preferencia ausente/corrupta/no disponible, cancelación sin guardado, proyectos separados, fallo de escritura sin lanzamiento, perfiles congelados en background y recuperación por versión tras reclasificar un lector. TUI nativa `--profiles`: tres categorías, modelos distintos y propuestas recordadas tras reload; regresiones de writer/checks/recovery y revisión dinámica background pasan. Prueba real posterior completada para asignaciones y preferencias guardadas (detalle abajo). No se incrementan presupuestos ni se repiten agentes para completar una selección.
+- **Shape:** 1–16 nodes; concurrency 1–4 (default 2). Unique IDs, existing dependencies, no cycles. Each node declares a task and expected result; extra fields (per-node models, a fake `approved`) are rejected. Capabilities: `read`, `write`, `review`, `plan`, plus approved Docker check commands — never arbitrary permissions or host commands.
+- **Agents:** all delegated processes get the same **read-only** tools, no shell, discovered extensions or MCP (only the `read_chunk` helper). A `write` node returns JSON proposals; the host validates and writes. `workflow_run` requires the TUI; RPC/print mode is rejected, with no approval bypass.
+- **Effort:** per category, chosen and confirmed in its selector; conflicting per-node overrides are rejected. Per-node deadline 120 s by default, up to 600.
+- **Pre-launch checks:** model availability/auth and effort compatibility are rechecked before each node; a change blocks the node and asks for a new proposal. The child verifies over RPC that the effective provider/model/effort match **before sending the prompt**; if Pi adjusted them, it fails without running the task.
+- **Failure propagation:** a node launches only when its dependencies succeeded. A failure/timeout blocks its descendants; independent branches continue. Global cancellation stops new launches and waits for active children to clean up.
+- **Inputs:** a node receives its task/expected result and **direct** dependencies only — never the main conversation or other branches. **Prefixes are never truncated**: results too large to inline (8k chars for readers, 4k for writer/review/planner) are passed as a reference to the full artifact (path/hash/bytes); the host inlines it whole if it fits, otherwise requires complete verified `read_chunk` reads. A missing reference or content blocks the consumer; never `truncated: true`. Data and instructions stay separated as untrusted content.
+- **Results:** the parent gets statuses and terminal-node results; intermediate results are in the dashboard. The global result is an error unless every node completes.
+- **Usage:** child usage is aggregated once in the tool result. Partial usage is marked incomplete; missing cost is never invented. Not an invoice.
 
-### Límites y fallos del DAG
+## Budgets (`limits`)
 
-- Entre 1 y 16 nodos; concurrencia de 1 a 4, con 2 por defecto. IDs únicos, dependencias existentes y sin ciclos. Cada nodo declara tarea y resultado esperado; se rechazan campos extra, incluidos modelos por nodo o un supuesto `approved`. Las capacidades son `read`, `write` y `review`, más comandos de comprobación declarados y aprobados para Docker; no permisos arbitrarios ni ejecución de comandos en el host.
-- Todos los procesos delegados tienen las mismas herramientas de **solo lectura**, sin shell, extensiones descubiertas ni MCP (solo el helper read_chunk propio). Un nodo `mode: "write"` devuelve propuestas JSON; el host valida y escribe, no el agente. `workflow_run` requiere TUI; en RPC/print se rechaza, sin una opción de saltarse la aprobación. `workflow_agent` sigue disponible para delegación individual sin este asistente de planificación, con modelo de la sesión y esfuerzo `off`.
-- En planes nuevos, effort por categoría elegido y confirmado en su selector; los overrides discordantes por nodo se rechazan. El default off y overrides antiguos se conservan solo para leer/sembrar propuestas legacy. Deadline por nodo: 120 segundos por defecto, hasta 600.
-- Antes de lanzar cada nodo se verifica disponibilidad/autenticación y compatibilidad de esfuerzo. Si cambian, el nodo se bloquea y solicita una nueva propuesta mediante su error; no hay reconfiguración en marcha ni fallback silencioso.
-- El hijo comprueba por RPC que el proveedor, modelo y esfuerzo efectivos coinciden exactamente con los solicitados **antes de enviar el prompt**. Si Pi los ajustó, falla sin lanzar la tarea. Los proveedores definidos solo por extensiones siguen sin estar disponibles en el hijo.
-- Solo se lanzan nodos cuyas dependencias han terminado correctamente. Un fallo/timeout bloquea sus descendientes; las ramas independientes continúan. La cancelación global impide nuevos lanzamientos y espera la limpieza de los hijos activos.
-- Un nodo recibe tarea/resultado esperado y dependencias **directas**, no conversación principal ni otras ramas. **No se recortan prefijos**: si un resultado no cabe en la inclusión inline (8k caracteres para lectores, 4k para writer/review/planner), se pasa referencia al artefacto completo de ese intento con path/hash/bytes. El host puede incluirlo íntegro si el mensaje final cabe; en otro caso exige lecturas completas verificadas con read_chunk. Si no hay referencia válida o falta contenido, bloquea/falla el consumidor; nunca completa con truncated:true. Los 16000 caracteres siguen limitando el mensaje inicial, no el total recuperable de artefactos. Un exceso de metadatos bloquea, no trunca. Datos e instrucciones se mantienen separados como contenido no confiable.
-- El padre recibe estados y resultados de los nodos terminales, no todos los resultados intermedios. Estos se pueden inspeccionar en el dashboard. Un fallo de una síntesis puede dejar resultados útiles solo en el panel. El resultado global se marca como error si no completan todos los nodos.
-- El consumo de los hijos se agrega una sola vez en el resultado de la herramienta. Si un fallo solo dejó uso parcial, se marca incompleto; si falta coste reportado no se inventa un coste para el contador nativo. No representa una factura.
+Asked **after** profiles, always defaulting to **No**, never remembering a previous Yes. The final Markdown records the exact mode and values.
 
-## Presupuestos (`limits`)
+| Mode | Behavior |
+|---|---|
+| `spendingLimits: false` | No stop on tokens/cost (suggested values shown without threshold). Usage still collected. **Spending continues** until technical limits or cancellation |
+| `spendingLimits: true` | Token and (if set) cost thresholds apply. Not exact billing caps. Missing cost suggestion: 0.3 USD, editable, **not an estimate**; the field can be omitted |
 
-La pregunta opcional aparece **después** de los perfiles y siempre propone **No**, sin recordar una activación anterior. Elegir Sí muestra valores sugeridos editables (incluidos los límites técnicos, dentro de sus máximos); cancelar no ejecuta nada. El DAG/scopes no se editan en este formulario. El documento Markdown final conserva el modo exacto y sus valores.
+Agents, duration and bytes are enforced in both modes. Invalid edits, too few agents for the DAG or extra fields are rejected before launch. Legacy plans without `spendingLimits` keep their historical behavior; new TUI runs require the choice, fixed in approval, history, evidence and supervisor.
 
-- `spendingLimits: false`: no se detiene por tokens/coste, aunque permanezcan valores numéricos sugeridos en `limits`; el panel los muestra sin umbral. Se sigue recogiendo todo uso/coste disponible. **Puede haber gasto** hasta la parada por límites técnicos o cancelación.
-- `spendingLimits: true`: se aplican los umbrales de tokens y, si está definido, coste. No son topes exactos de facturación. Sugerencias: las de la propuesta; si no hay coste, 0.3 USD como valor editable, **no una estimación**. Se puede omitir ese campo para usar solo umbral de tokens.
-- Agentes, duración y bytes permanecen activos en ambos modos. Ediciones inválidas, agentes insuficientes para el DAG o campos extra se rechazan antes de lanzar.
-- Compatibilidad: un plan/historial anterior sin `spendingLimits` conserva su aplicación histórica de tokens/coste. Los runs nuevos de la TUI requieren esta elección; el flag queda fijado en aprobación, historial, evidencia y supervisor. No se cambia a mitad de ejecución ni por una revisión del DAG.
-
-Valores técnicos/defaults y sugerencias cuando se omiten:
-
-| Campo | Por defecto | Máximo configurable |
+| Field | Default | Max |
 |---|---:|---:|
 | `maxAgents` | 16 | 16 |
 | `maxDurationSeconds` | 600 | 3600 |
-| `maxTokens` | 200000 sugeridos; inactivo si presupuesto No | 10000000 |
-| `maxResultBytesPerNode` | 262144 (256 KiB) | 4194304 |
-| `maxResultBytesTotal` | 1048576 (1 MiB) | 16777216 |
-| `maxReportedCostUSD` | Sin umbral; al activar se sugiere 0.3 USD si falta | 1000 USD |
+| `maxTokens` | 200,000 suggested; inactive when budget is No | 10,000,000 |
+| `maxResultBytesPerNode` | 262,144 (256 KiB) | 4,194,304 |
+| `maxResultBytesTotal` | 1,048,576 (1 MiB) | 16,777,216 |
+| `maxReportedCostUSD` | No threshold; 0.3 suggested when enabling | 1000 |
 
-- `maxAgents` cuenta reservas/intentos de delegación, no turnos ni peticiones al proveedor. No se reembolsa al fallar un agente. El plan no puede pedir más nodos/concurrencia que su presupuesto de agentes.
-- La duración empieza **después de confirmar**, incluye preparar el snapshot y ejecutar nodos. Activa aborto y evita nuevas llamadas; la limpieza puede durar más. La espera humana para revisar el parche no consume tiempo de ejecución de agentes. No es un límite de CPU/RSS ni un plazo garantizado al milisegundo.
-- Los límites de resultados cuentan **bytes UTF-8 de textos finales de los agentes** antes de retenerlos/aplicarlos; no logs, duplicados en archivos temporales ni el snapshot Git. El parche generado tiene además un máximo igual a `maxResultBytesTotal`, separado de esa suma. No es un presupuesto global de disco/memoria.
-- Cuando el presupuesto está activado, tokens y coste son **umbrales observacionales**, usando el máximo acumulado visto por agente, no la suma de cada evento. Al alcanzarlos se abortan los activos, no se lanzan más nodos y se espera su cierre. Se mantiene la primera causa de parada y se siguen recogiendo datos finales disponibles.
-- El uso puede llegar tarde, faltar o aumentar con llamadas ya iniciadas. Sin telemetría no se puede aplicar ese umbral: se muestra como desconocida/incompleta, sin inventar cero; siguen vigentes agentes, tiempo y resultados. **No se garantiza un tope de facturación.**
-- Ampliar un límite exige otra propuesta aprobada. El dashboard muestra presupuesto, uso conocido y motivo de parada; el resultado global distingue `budget_exceeded`.
+- **`maxAgents`** counts delegation reservations/attempts, not turns or provider requests; not refunded on failure. A plan cannot ask for more nodes/concurrency than its agent budget.
+- **Duration** starts **after confirmation**, includes snapshot preparation and nodes, triggers abort and blocks new calls; cleanup may run longer. Human patch review does not count. Not a CPU/RSS limit or millisecond guarantee.
+- **Result bytes** count UTF-8 bytes of agents' final texts before retention/application — not logs, temp copies or the Git snapshot. The generated patch is separately capped at `maxResultBytesTotal`.
+- **Tokens/cost** are **observational thresholds** using the max seen per agent, not the sum of events. Hitting one aborts active agents, launches nothing new and waits for shutdown; the first stop reason is kept. Usage can arrive late, be missing or grow from calls in flight; missing telemetry is shown as unknown, never zero. **No billing cap is guaranteed.**
+- Raising a limit needs another approved proposal. The dashboard shows budget, known usage and stop reason; the global result distinguishes `budget_exceeded`.
 
-## Escritor único, con alcance explícito
+## Scoped writers
 
-Un plan puede incluir **un solo** nodo como este:
+A plan can include writer nodes like this:
 
 ```json
 {
   "id": "change",
-  "title": "Proponer un cambio pequeño",
-  "task": "Actualiza src/parser.ts según los hallazgos previos, conservando validación y errores.",
-  "expectedResult": "Propuesta JSON con el contenido completo del archivo permitido.",
+  "title": "Propose a small change",
+  "task": "Update src/parser.ts per the previous findings, keeping validation and errors.",
+  "expectedResult": "JSON proposal with the full content of the allowed file.",
   "dependsOn": ["analysis"],
   "mode": "write",
   "writePaths": ["src/parser.ts"]
 }
 ```
 
-- `writePaths` son de 1 a 8 **archivos relativos exactos a la raíz Git**, con **ocho paths en total** entre todos los escritores, sin globs, directorios, traversal, rutas absolutas, separadores Windows ni alias de mayúsculas. Los lectores no pueden declarar esos permisos.
-- Requiere proyecto confiable y repositorio Git con `HEAD` confirmado y limpio. Se rechazan cambios preparados, archivos no ignorados sin seguimiento y cambios locales ocultos por flags del índice. Nunca se hace stash, reset ni commit de tus cambios.
-- La aprobación muestra raíz, commit base, alcance, herramientas y presupuestos. Tras confirmar se revalida y crea un worktree privado separado, sin checkout automático. Se hidrata con blobs crudos: no se ejecutan hooks, smudge/clean filters, fsmonitor, external diff ni textconv. Los comandos Git los ejecuta el host con argumentos fijos, no el agente.
-- Esta primera versión soporta snapshots de archivos regulares, rutas ASCII, hasta 2000 archivos, 4 MiB/archivo y 64 MiB en conjunto. Rechaza symlinks, submódulos, hardlinks y clones parciales/promisor; los filtros/CRLF que hagan diferir el working tree del blob canónico también se rechazan. Los archivos ignorados no se copian.
-- Cada escritor trabaja desde su propio snapshot de la misma base aprobada; sigue siendo **exclusivo**, sin otros escritores/lectores simultáneos mientras propone y el host aplica/valida. Con varios escritores, los lectores/revisor usan el worktree de integración, que contiene solo los cambios ya integrados. Las dependencias transmiten hallazgos/evidencia, no trasladan automáticamente código entre worktrees de escritores. Las lecturas posteriores pueden observar los cambios del worktree aislado, no de tu rama. No es confinamiento de lectura: un agente todavía puede leer rutas absolutas externas.
-- El escritor solo devuelve `{"changes":[{"path":"src/parser.ts","content":"contenido completo"}]}`. El host valida **todos** los cambios antes de escribir: solo creación/actualización de texto UTF-8, sin borrado, renombrado ni cambios de permisos. Se deniegan `.git`, componentes ocultos y archivos de instrucciones/configuración/autocarga protegidos (por ejemplo `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, ciertos manifiestos y lockfiles; la política exacta está en `validateWritePaths`).
-- El host rechaza enlaces, archivos especiales, alias, destinos ignorados preexistentes, fuente cambiada desde la aprobación y modificaciones reales del worktree fuera de alcance. No se confía en el resumen del modelo. Antes de publicar vuelve a auditar el árbol completo y genera el diff entre objetos Git, sin filtros.
-- **Segunda confirmación:** si el workflow completó y hay cambios, se cierra el panel para mostrar el diff y preguntar si guardar el parche para **integración manual**. Cancelar/declinar no publica ni integra nada. No se marca al escritor completado antes de terminar validación/revisión/publicación.
-- Al aceptar, se publica para integración manual la referencia al `diff.patch` privado e inmutable (`0600`) del run, con raíz/base y ruta en el resultado/dashboard. El diff ya retenido como evidencia no se duplica. No se ejecuta `git apply`, merge, checkout ni cherry-pick. Solo se ejecutan las comprobaciones declaradas/aprobadas, dentro del contenedor descrito abajo; nunca hay fallback de pruebas al host. Revisa el parche y el estado actual de tu repositorio antes de integrarlo manualmente; puede contener código incorrecto o malicioso.
-- El worktree se retira tras terminar, fallar o cancelar. Si falla la limpieza, se conserva el directorio privado y se informa su ruta; no se roban locks de Git ni se presenta éxito silenciosamente. El parche publicado permanece para inspección hasta su borrado/limpieza del sistema. Los worktrees comparten el almacén de objetos Git: pueden quedar blobs/árboles no alcanzables hasta su GC, incluso si no publicas el parche; la extensión no borra objetos compartidos ni ejecuta GC.
+| Rule | Behavior |
+|---|---|
+| **`writePaths`** | 1–8 **exact files relative to the Git root**, **8 paths in total** across writers. No globs, directories, traversal, absolute paths, Windows separators or case aliases. Readers cannot declare them |
+| **Repository** | Trusted project, Git with a committed, clean `HEAD`. Staged changes, untracked non-ignored files and index-flag-hidden changes are rejected. Never stash, reset or commit your changes |
+| **Worktree** | Approval shows root, base commit, scope, tools and budgets. After confirming, a private worktree is created from raw blobs: no hooks, smudge/clean filters, fsmonitor, external diff or textconv. Git commands run on the host with fixed arguments |
+| **Snapshot limits** | Regular files, ASCII paths, ≤ 2000 files, 4 MiB/file, 64 MiB total. Symlinks, submodules, hardlinks, partial/promisor clones and filter/CRLF divergence rejected. Ignored files not copied |
+| **Exclusivity** | Each writer works from its own snapshot of the approved base and stays **exclusive** (no other agents) while proposing and while the host applies/validates. Dependencies carry findings, not code between writer worktrees. Not read confinement: agents can still read absolute external paths |
+| **Output** | Only `{"changes":[{"path":"src/parser.ts","content":"full content"}]}`. All changes validated before writing: UTF-8 create/update only — no delete, rename or mode change. `.git`, hidden components and protected instruction/config/autoload files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, some manifests and lockfiles; see `validateWritePaths`) are denied |
+| **Host checks** | Rejects links, special files, aliases, pre-existing ignored targets, source changed since approval and out-of-scope worktree changes. The model's summary is never trusted; the full tree is re-audited and the diff is generated between Git objects, unfiltered |
+| **Second confirmation** | If the workflow completed with changes, the panel closes to show the diff and ask whether to save the patch for **manual integration**. Declining publishes nothing |
+| **Publication** | A reference to the private, immutable `diff.patch` (`0600`) is published with root/base. **No** `git apply`, merge, checkout or cherry-pick. Review the patch and your repo state before integrating — it may contain wrong or malicious code |
+| **Cleanup** | Worktrees are removed after finishing, failing or cancelling. A failed cleanup keeps the private directory and reports its path; Git locks are never stolen. Shared objects may remain until Git GC; the extension never runs GC |
 
-No es un sandbox del SO ni protege frente a otros procesos hostiles de tu mismo UID que manipulen rutas concurrentemente. La configuración global de proveedores/autenticación de Pi sigue siendo de confianza del usuario; sus helpers mantienen las capacidades que les concede Pi. La prevención frente al agente se basa en que **no dispone de escritura ni shell** y el host aplica propuestas acotadas; no se habilitarán herramientas de escritura directa sin aislamiento adicional.
+This is not an OS sandbox and does not protect against hostile processes under your UID. Prevention rests on agents having **no write tools and no shell**; the host applies bounded proposals. Direct write tools will not be enabled without additional isolation.
 
-## Evidencia y verificación (fase 4)
+## Evidence and verification
 
-### Finalización no es verificación
+### Completion is not verification
 
-- `details.executionState` describe la ejecución del grafo. `details.verification` describe **solo** las comprobaciones declaradas y la revisión del modelo, no corrección general ni una certificación de seguridad.
-- Un cambio solo obtiene `verification.status: "passed"` si hay al menos una comprobación host aprobada que devuelve código 0 con limpieza confirmada, un revisor separado con veredicto válido y las referencias exactas, y el snapshot/diff siguen intactos.
-- Sin pruebas o sin revisión: `state: "unverified"`, error señalado y aviso explícito, aunque el escritor haya terminado. Un parche puede guardarse para inspección manual con esa advertencia; **no pasa a estar verificado por aprobar su publicación**. Es un cambio respecto a la fase 3.
-- Tests fallidos/incompletos, JSON inválido, referencias inventadas o evidencia modificada no producen un parche verificado. Un fallo de comprobación bloquea la revisión dependiente; no se gasta otro agente para aprobar un fallo conocido.
-- El revisor usa `mode: "review"`, es otro proceso de Pi sin contexto conversacional del escritor y debe depender directamente de **todos** los escritores. Máximo uno en esta versión. Devuelve solo `{"verdict":"pass"|"fail","evidenceRefs":["id@sha256"],"findings":[]}`. El host aporta referencias de snapshot/diff/checks/integración y requiere la entrega completa de esos archivos, logs de checks y evidencia individual de los escritores antes de aceptar el veredicto. Copiar las refs sin recibir los datos no basta. Esto prueba **entrega**, no comprensión ni calidad de la revisión: el veredicto sigue siendo una opinión con alcance limitado.
+- `details.executionState` describes graph execution. `details.verification` describes **only** declared checks and model review — not general correctness or a security certification.
+- A change gets `verification.status: "passed"` only with at least one approved check returning 0 with confirmed cleanup, a separate reviewer with a valid verdict and exact references, and an intact snapshot/diff.
+- Without tests or review: `state: "unverified"`, flagged error and explicit warning, even if the writer finished. Such a patch can be saved for manual inspection but **never becomes verified by approving its publication**.
+- Failed/incomplete tests, invalid JSON, invented references or modified evidence never yield a verified patch. A failed check blocks the dependent review; no agent is spent approving a known failure.
+- The reviewer (`mode: "review"`) is a separate Pi process without the writer's context and must depend directly on **all** writers; one per run. It returns only `{"verdict":"pass"|"fail","evidenceRefs":["id@sha256"],"findings":[]}`. The host supplies snapshot/diff/check/integration refs and requires **complete delivery** of those files, check logs and per-writer evidence before accepting the verdict. Copying refs without receiving the data fails. This proves **delivery**, not comprehension.
 
-### Artefactos
+### Artifacts
 
-Cada `workflow_run` confirmado guarda en un directorio persistente privado por proyecto/run (`0700`, archivos `0600`): plan aprobado/configuración fijada, resultados completos retenidos, eventos acotados, diff, inventario SHA-256 del snapshot, salida y hechos de las comprobaciones, y `manifest.json` final incluso ante fallos/cancelación de ejecución gestionados, si el almacenamiento lo permite. Un fallo de retención/integridad impide anunciar verificación correcta.
+Each confirmed run keeps a private persistent directory per project/run (`0700`, files `0600`): approved plan and pinned configuration, full retained results, bounded events, diff, SHA-256 snapshot inventory, check output and facts, and a final `manifest.json` (also on handled failure/cancellation, if storage allows). A retention/integrity failure prevents announcing verification.
 
-El resultado incluye rutas y referencias `id@sha256`; `details.evidence` añade ruta y SHA-256 del manifiesto. Este recoge estado global, ejecución, verificación, presupuestos, nodos y referencias de los archivos; el SHA del parche publicado se liga al diff. `complete` indica integridad/retención del conjunto, **no corrección funcional**. Un artefacto cambiado invalida la verificación y no se anuncia éxito.
+Results include paths and `id@sha256` refs; `details.evidence` adds the manifest path and SHA-256. `complete` means set integrity/retention, **not functional correctness**. A changed artifact invalidates verification.
 
-No se guardan bloques de razonamiento ni argumentos de herramientas: los eventos registran inicio/configuración, nombre de herramienta, cierre y uso final disponible. El plan y los comandos aprobados sí se conservan, igual que resultados y logs de pruebas; pueden contener datos privados. No incluyas secretos. Hay hasta 256 eventos/nodo y 8 KiB/evento, con marcadores de truncado; errores se acotan a 8000 caracteres. El límite del conjunto es `2 × maxResultBytesTotal + 8 MiB`, con 1 MiB reservado al manifiesto; excederlo impide una verificación completa.
+No reasoning blocks or tool arguments are stored; events record start/config, tool name, close and final usage. The plan, approved commands, results and test logs are kept and may contain private data — do not include secrets. Up to 256 events/node and 8 KiB/event with truncation markers; errors capped at 8000 chars. Set limit: `2 × maxResultBytesTotal + 8 MiB`, with 1 MiB reserved for the manifest. No automatic purge. `workflow_agent` does not create this bundle.
 
-No se purgan automáticamente. El snapshot de entrada de pruebas y el worktree se eliminan al terminar, pero los artefactos sobreviven a la sesión. La fase 5 recupera resultados confirmados, **no reanuda trabajos**. Un cierre forzado puede dejar evidencia incompleta, worktrees o contenedores; no se limpian ni relanzan automáticamente al recuperar. El delegado ligero `workflow_agent` conserva su comportamiento previo, sin este bundle/historial durable.
-
-### Contratos JSON entre nodos
-
-Un lector puede declarar, por ejemplo:
+### JSON contracts between nodes
 
 ```json
 "outputContract": { "fields": [
@@ -166,311 +243,215 @@ Un lector puede declarar, por ejemplo:
 ] }
 ```
 
-Todos los campos son obligatorios y no se permiten extras. Tipos acotados: `string`, `number` finito, `boolean` y `strings` (hasta 256 cadenas), máximo 16 campos únicos. No hay esquemas externos, `$ref`, código ni regex suministradas por el modelo. JSON inválido hace fallar al productor y bloquea consumidores. Los consumidores reciben el objeto validado y su texto original; si no cabe inline, usan el artefacto completo con entrega requerida y verificada. Sin una referencia íntegra, se bloquean en vez de recibir JSON truncado. Escritor y revisor tienen formatos fijos, no contratos personalizados.
+All fields are required, no extras. Types: `string`, finite `number`, `boolean`, `strings` (≤ 256 strings); ≤ 16 unique fields. No external schemas, `$ref`, code or model-supplied regex. Invalid JSON fails the producer and blocks consumers, which receive the validated object and its original text (or the full artifact with verified delivery — never truncated JSON). Writer and reviewer have fixed formats.
 
-### Comprobaciones aisladas y aprobadas
+### Isolated, approved checks
 
-Los planes con escritor pueden añadir `checks` (hasta 8). Ejemplo para el repositorio de prueba de `message.txt`:
+Writer plans can add up to 8 `checks`, declared in the plan and confirmed before agents launch — **never** taken from writer/reviewer output:
 
 ```json
 "checks": [{
   "id": "contents",
   "image": "alpine:latest",
-  "argv": ["/bin/sh", "-c", "printf 'Después de la prueba.\\n' | cmp -s - message.txt"],
+  "argv": ["/bin/sh", "-c", "printf 'After the test.\\n' | cmp -s - message.txt"],
   "timeoutSeconds": 10
 }]
 ```
 
-Añade además un nodo lector `mode: "review"` dependiente del escritor; el host le proporciona rutas y refs de evidencia. Los comandos **no** provienen de la respuesta del escritor/revisor: se declaran en el plan y se confirman antes de lanzar agentes.
+| Property | Behavior |
+|---|---|
+| **Docker** | **Local Unix socket**, Linux engine with seccomp and memory/pids/CPU/swap limits. Image must be pre-installed and is pinned by ID before confirmation. No pulls, no installs, **no host fallback**. Images with declared volumes rejected |
+| **Container** | Approved argv replaces entrypoint/CMD; no healthcheck. User `65534`, network `none`, read-only rootfs, all capabilities dropped, `no-new-privileges` |
+| **Mounts** | Only a copy of the snapshot at `/workspace`, read-only and **without `.git`**. Never the original repo, Docker socket, home or credentials. Empty Docker client config, no host proxies/env |
+| **Limits** | 1 CPU, 512 MiB memory/swap, 32 pids, 64 MiB `/tmp` tmpfs (`nosuid,nodev,noexec`). Timeout 30 s default, 120 s max, within the global deadline. Combined stdout/stderr capped at 64 KiB; overflow cannot pass |
+| **Cancellation** | Container is created before starting to avoid races. Timeout/cancel remove it and wait for the client; uncertain cleanup means failure. A dead daemon may require manual inspection by name `piwf-…` |
+| **Freshness** | The writer stays exclusive during checks; snapshot/diff/evidence are re-checked after review |
 
-- Requiere Docker **local por Unix socket**, engine Linux con seccomp y límites de memoria/pids/CPU/swap. La imagen debe estar ya instalada; se fija por ID antes de la confirmación. No se descargan imágenes, no se instalan dependencias y no hay alternativa al host si el aislamiento falta. Se rechazan imágenes con volúmenes declarados.
-- El comando aprobado sustituye entrypoint/CMD; sin healthcheck. Usuario `65534`, red `none`, rootfs read-only, capacidades eliminadas y `no-new-privileges`. Solo se monta una copia del snapshot en `/workspace`, read-only y **sin `.git`**; nunca el repositorio original ni socket Docker, home o credenciales del host. Cliente Docker con configuración vacía, sin proxies/entorno del host dentro del contenedor.
-- Límites fijos por comprobación: 1 CPU, 512 MiB memoria/swap, 32 pids y `/tmp` tmpfs de 64 MiB (`nosuid,nodev,noexec`). Timeout de ejecución por defecto 30 s, máximo 120 s; crear/eliminar el contenedor puede tardar más. Todo sigue sujeto al deadline global. Se captura stdout/stderr combinado, máximo 64 KiB; excederlo no puede pasar como test correcto.
-- Se crea el contenedor antes de arrancarlo para poder cancelar sin carreras de creación. Timeout/cancelación retiran el contenedor y esperan el cierre del cliente; limpieza incierta significa fallo, no éxito. Un daemon caído/cierre forzado puede exigir inspección manual por el nombre `piwf-…`, conservado cuando hay resultado.
-- El escritor permanece exclusivo durante estas comprobaciones. Se vuelven a contrastar snapshot/diff/evidencia después de la revisión; una mutación no reutiliza resultados previos como si siguieran siendo válidos.
-- Necesitas confiar en Docker y la imagen elegida. Los tests pueden ser deficientes o limitarse a `exit 0`; pasar esas pruebas y una revisión no garantiza corrección ni seguridad general. Tests que necesitan escribir en el proyecto, red o dependencias no disponibles **fallarán**, sin ampliar permisos ni instalar nada automáticamente.
+You must trust Docker and the image. Tests may be weak or just `exit 0`; passing them plus review does not guarantee correctness. Tests needing project writes, network or missing dependencies **fail** — permissions are never widened.
 
-## Integridad de entradas entre nodos
+## Input integrity between nodes
 
-El fallo histórico de truncado por mitades está corregido: 10823/11680/26616 caracteres no se convierten silenciosamente en prefijos de 2705/2920/6654. Presupuesto de ejecución/retención y capacidad del mensaje son límites distintos; aumentar tokens no arregla ni habilita recortes. Se conservan resultados originales y, para outputs transformados por el host (por ejemplo el resumen de un escritor), el artefacto exacto que consumirán sus dependientes.
+The historical half-truncation bug is fixed: results of 10823/11680/26616 chars no longer silently become 2705/2920/6654-char prefixes. Execution/retention budgets and message capacity are separate; raising tokens neither fixes nor enables cuts. Original results — and, for host-transformed outputs such as a writer summary, the exact artifact consumers will read — are retained.
 
-El helper confiable read_chunk no habilita bash ni escritura. Pagina UTF-8 por byte offset, conserva límites de caracteres/BOM y devuelve contenido, siguiente offset, tamaño total y hash del fragmento. Resuelve la limitación del read nativo sobre una línea de más de 50 KiB, cuyo aviso sugería una shell no disponible. El host valida cada resultado de lectura contra los bytes del artefacto esperado, fusiona rangos y exige cobertura completa; errores, huecos, versión distinta, snippets y afirmaciones del modelo no cuentan. Leer el archivo completo con read nativo también vale si los bytes entregados coinciden exactamente.
+`read_chunk` (no shell, no writes) pages UTF-8 by byte offset, respects character boundaries/BOM and returns content, next offset, total size and chunk hash — fixing native `read` on single lines over 50 KiB. The host validates each read against the expected artifact bytes, merges ranges and requires full coverage; errors, gaps, wrong versions, snippets and model claims do not count. A native full read also counts if the bytes match exactly.
 
-Cada intento guarda `node-…-prompt.txt` con el **mensaje de tarea exacto enviado por RPC** (no todo el system prompt/conversación interna del proveedor) y `node-…-inputs.json` con ref/hash/bytes de origen, inline o referencia, acuse de inicio, rangos entregados y completitud. `inputsRef`/`inputComplete` aparecen en registros e historial; las fuentes quedan ligadas a intentos/versiones concretos y las revisiones invalidan las referencias anteriores. No se almacenan argumentos generales de herramientas ni razonamiento; sí este mensaje y metadatos de entrega, que pueden duplicar contenido privado ya aprobado: no incluyas secretos.
+Each attempt stores `node-…-prompt.txt` (the **exact task message sent over RPC**, not the provider's full internal prompt) and `node-…-inputs.json` (source ref/hash/bytes, inline vs. reference, start acknowledgement, delivered ranges, completeness). `inputsRef`/`inputComplete` appear in logs and history; revisions invalidate older references. These may duplicate approved private content — do not include secrets.
 
-El revisor debe recibir datos completos de la prueba host, no solo sus refs. Un JSON pass sin entrega completa de una entrada requerida produce fallo, sin publicación. La retención/hash de archivos sigue siendo distinta de entrega y comprensión. Los historiales antiguos no se reescriben: sin estos nuevos artefactos su entrega histórica no queda atestiguada retroactivamente. Cuotas existentes de resultados/artefactos/RPC/deadline permanecen; si no cabe o no termina la lectura, se falla de forma explícita, sin subir límites, sustituir modelos ni reintentar.
+The reviewer must receive the full host check data, not just refs; a pass without complete delivery of a required input fails with no publication. Old histories are not rewritten and their delivery is not retroactively attested. Existing quotas stay: if a read doesn't fit or finish, it fails explicitly — no limit raises, model swaps or retries.
 
-Pruebas: dependencias largas y JSON grande, líneas únicas >50 KiB, Unicode/BOM, fuentes cambiadas, lecturas parciales/erróneas, refs copiadas sin datos, cobertura con huecos y transportes RPC simulados. Lectura UTF-8 y verificación no equivalen a comprensión del modelo. Validación con proveedor real de esta corrección pendiente.
+## Persistence and recovery
 
-## Persistencia y recuperación (fase 5)
+| Aspect | Behavior |
+|---|---|
+| **Location** | `<agentDir>/workflows/<SHA256 of canonical cwd>/run-<timestamp>-<UUID>/` (honors `PI_CODING_AGENT_DIR`); nothing in the repository. Keeps origin session, approved config/pinned image, base and a Pi/Node/executor version identity. Run UUIDs are stable; `w1` aliases are display-only |
+| **Files** | `identity.json` fixes identity/config. `journal.jsonl` appends bounded events with `fsync`. `checkpoint.json` is published via private temp + `fsync` + rename + directory sync, serialized. Intents are recorded before delegating, creating worktrees/containers, applying and publishing |
+| **Sealing** | `manifest.json` is sealed by `commit.json` with identity/manifest/journal hashes after children/checks close and the worktree is cleaned. A manifest without that commit **does not confirm completion** |
+| **Restore** | On start, reload or session/branch change, saved results of the **same canonical cwd** are restored, even from other sessions. `/workflow history` re-reads them. History is never injected into the model context and usage is never re-added to Pi's counters |
+| **Uncommitted runs** | Writers **uncertain**, other nodes **interrupted**; readers with checkpointed result and contract recoverable. Such a run may still be alive in another process — this instance neither supervises nor cancels it. No retries, publication, integration, cleanup or model calls during recovery |
+| **Freshness** | Executor/Pi/Node version, `HEAD` or recognized Git file changes → `stale`. Unsupported or unclean snapshots → **unknown**. A historical `passed` is not shown as current without commit and current freshness. Covers the canonical Git snapshot only, not ignored/external files or mutable providers |
+| **Validation** | Version, size, directory membership, regular files (no symlinks/hardlinks) and hashes are checked before display. Corrupt data or unknown versions are skipped with a warning. Hashes detect changes; they do not authenticate against an attacker with your UID |
+| **Retention** | View of up to 50 workflows; the rest stays on disk. Over 10,000 entries per project asks for manual archiving. Identity, checkpoint and journal capped at 1 MiB each. **No global disk quota or automatic purge** — runs contain private code, tasks, commands and logs |
 
-- Al confirmar un DAG se crea `<agentDir>/workflows/<SHA256 del cwd canónico>/run-<timestamp>-<UUID>/`. `agentDir` es el de Pi (incluido `PI_CODING_AGENT_DIR`); no se escribe historial en el repositorio. Se conserva sesión de origen, configuración aprobada/imagen fijada, base inicial y una identidad de versión de Pi/Node/código del ejecutor. El UUID del run es estable; los alias `w1` de pantalla son locales.
-- `identity.json` fija la identidad/configuración. `journal.jsonl` persiste eventos acotados mediante escritura y `fsync`, sin razonamiento ni argumentos de herramientas. `checkpoint.json` se publica con temporal privado + `fsync` + rename + sincronización del directorio; se serializan actualizaciones concurrentes. Se guardan intenciones antes de delegar, crear el worktree/contenedor, aplicar propuestas y publicar; los nombres/rutas ayudan a inspeccionar recursos inciertos.
-- Los resultados/checkpoints solo referencian artefactos ya publicados atómicamente. Después de cerrar hijos/checks y limpiar el worktree, `manifest.json` queda sellado por `commit.json` con hashes de identidad, manifiesto y journal. Un manifiesto sin ese commit **no confirma la finalización del run**. Temporales incompletos no reemplazan checkpoints válidos.
-- Al iniciar, recargar o cambiar sesión/rama, se restaura la vista de resultados guardados del **mismo cwd canónico**, aunque procedan de otra sesión/ramificación. `/workflow history` vuelve a leerlos y abre el panel; durante una ejecución se conserva la vista activa, sin refrescarla por debajo. `/workflow` sigue abriendo el dashboard vivo. No se inyecta el historial en el contexto del modelo ni se añade de nuevo consumo a las estadísticas nativas de Pi.
-- Sin commit: escritores **inciertos**, otros nodos **interrumpidos**; lectores con resultado y contrato ya confirmados en checkpoint pueden recuperarse. Una ejecución incompleta también podría seguir viva en otro proceso: esta instancia no la supervisa ni la cancela. No hay reintentos, publicación, integración, retirada de recursos ni llamadas al modelo durante la recuperación.
-- Cambios de versión del ejecutor/Pi/Node, HEAD o archivos Git reconocidos invalidan vigencia (`stale`/«obsoleto»). Si no se puede establecer un snapshot Git limpio soportado, la vigencia es **desconocida**, no actual. Una verificación histórica `passed` deja de mostrarse como actual si no hay commit o la vigencia no es actual; los artefactos originales no se reescriben. La comparación cubre el snapshot Git canónico, **no archivos ignorados/externos ni servicios/proveedores mutables**. La configuración aprobada permanece ligada a ese run; cambiar el modelo principal no la reemplaza.
-- Antes de mostrar resultados se validan versión, tamaño, pertenencia al directorio, archivos regulares sin symlinks/hardlinks y hashes. Datos corruptos o versiones desconocidas se omiten con aviso, sin ejecutar nada. Los hashes detectan cambios, no certifican autenticidad frente a un atacante con tu mismo UID.
-- Vista de hasta 50 workflows; el resto sigue en disco. Si hay más de 10000 entradas por proyecto, se pide archivado manual. Identidad, checkpoint y journal tienen cada uno tope de 1 MiB, adicional a la cuota de artefactos; el sello final es pequeño. **No hay cuota global de disco ni purga automática**: contienen código, tareas, comandos y logs privados. Archiva/borra runs explícitamente cuando ya no los necesites.
+Recovery restores **results, not operations**: no exactly-once execution, cross-run cache, or treating a write as safe to repeat. Tested on macOS with a local filesystem using POSIX primitives; Windows, power loss and network volumes are unverified.
 
-Esta primera versión recupera **resultados, no operaciones**: no promete exactamente una ejecución, caché entre runs ni recuperación de una escritura como si fuera segura de repetir. El supervisor lector opcional de fase 6 mantiene ejecuciones vivas, no las reconstruye desde historial. Soporte probado en macOS con filesystem local; se usan primitivas POSIX y no se ha verificado Windows, caída eléctrica ni durabilidad de volúmenes de red. Los bundles temporales de fase 4 permanecen donde estaban: no se importan ni se borran automáticamente.
+## Background supervisor
 
-## Supervisor en segundo plano (fase 6)
+Add `"background": {"onExit":"continue"}` or `{"onExit":"cancel"}` to the proposal. Model selection, effort, limits and the exact TUI confirmation still happen **before** authorizing execution. No `approved` flag, no public headless start, no new agent permissions.
 
-`workflow_run` admite `"background": {"onExit":"continue"}` o `"background": {"onExit":"cancel"}` en la propuesta/editor. Se conserva el selector de modelo, esfuerzos, límites y confirmación TUI exacta **antes de autorizar ejecución**. Sin `background`, sigue el comportamiento de primer plano. No hay flag `approved`, arranque headless público ni permisos nuevos para los agentes.
+- **Scope:** read DAGs or up to four exclusive writers with disjoint areas, combined checks/review and JSON contracts. The supervisor revalidates the same repository and **image IDs** — no tag re-resolution, pull or fallback. A source/base change at start fails before any model is called.
+- **Process:** one separate Node process per run; no global daemon or second scheduler. Same DAG, RPC, budgets and evidence. Launch returns a `supervisorId` (`job-…`) — **not completion or verification**. If the handshake is lost, inspect that ID; never relaunch automatically.
+- **Exit policy:** `continue` keeps working (and spending) without Pi/TUI. `cancel` cancels on exit/reload/session or project change; after an abrupt client crash the owner lease expires within 30 s, plus cleanup. Closing the panel with Esc does not affect the lease. The global deadline includes supervisor/model preparation and never grows on reconnect.
+- **Control:** private Unix IPC, random instance identity, local secret, canonical project and session/client owner. Start is reserved before fork, with a one-use authorization over the parent's private IPC bound to plan and version. **No socket command starts tasks.** Processes are never killed or restarted via a stored PID.
+- **Adoption:** another Pi instance on the same project can observe a run; `/workflow reconnect job-…` explicitly adopts it with an owner generation, revoking the previous controller. Reconnecting a finished run shows the stored result and reactivates nothing.
 
-- DAG de lectura o hasta cuatro escritores exclusivos con áreas disjuntas y checks/revisión combinada, incluidos contratos JSON. El padre confirma repositorio/base/alcance e imágenes Docker fijadas; el supervisor revalida el mismo repositorio y **los IDs**, sin resolver etiquetas de nuevo, sin pull ni fallback. Un cambio de fuente/base al arrancar falla antes de delegar modelos.
-- Un proceso Node separado por run, sin daemon global ni otro scheduler. Ejecuta el mismo DAG, RPC, presupuestos y finalización de evidencia. El arranque devuelve `supervisorId` (`job-…`), **no finalización ni verificación**. Si el handshake se pierde, inspecciona ese ID: no repitas el lanzamiento automáticamente.
-- `continue`: el trabajo y consumo pueden continuar sin Pi/TUI. `cancel`: salida/recarga/cambio de sesión o proyecto envía cancelación; ante caída abrupta del cliente, el lease de propietario vence tras hasta 30 s, más limpieza. Cerrar solo el panel con Esc no afecta al lease. La duración global incluye preparación del supervisor/modelos y nunca se amplía por reconectar.
-- IPC Unix privado, identidad aleatoria de instancia, secreto local, proyecto canónico y propietario sesión/cliente. Arranque reservado antes del fork; autorización de un solo uso por canal IPC privado del padre, ligada al plan y versión. **Ningún comando de socket arranca tareas**. No se mata ni se reinicia un proceso usando un PID guardado.
-- Al abrir otra instancia de Pi se puede observar el run del mismo proyecto. Para controlarlo, `/workflow reconnect <job-id>` pide adopción explícita con generación de propietario; el controlador anterior deja de poder cancelar/renovar su lease. Si ya terminó, reconectar muestra el resultado guardado y no reactiva nada.
+### Patch review in background
 
-Comandos:
+When writer/checks/reviewer finish, the run enters **`awaiting_publication`**, keeps the private worktree and waits up to 120 s for the decision (outside the agent budget; no models relaunched). With `continue` you can close Pi, reopen, `reconnect`, then **`review`**. **Reconnecting never approves.**
 
-```text
-/workflow list
-/workflow inspect job-…
-/workflow reconnect job-…
-/workflow cancel job-…
-/workflow review job-…
-/workflow revise job-…
-```
+`review` shows the full diff and verification and validates SHA-256, private path and evidence proof before asking. The authenticated decision is bound to run/instance/owner/generation, nonce, diff/snapshot, base, paths and evidence hash; an owner change invalidates it. The one-use decision is recorded before resolving; allowed source, tree, diff and all artifacts are re-checked before publishing. Reject/cancel/expiry publish nothing. A consumed decision means finalization is in progress, not permission to repeat. A crash mid-way is inspected as uncertain, never resumed. Only the diff pointer is published: **nothing is integrated**.
 
-Cuando acaban writer/checks/revisor, el run pasa a **`awaiting_publication`**, conserva el worktree privado y espera hasta 120 s por la segunda decisión. Ese tiempo humano queda fuera del presupuesto de agentes; no se relanzan modelos. Con `continue` puedes cerrar Pi, abrirlo otra vez, adoptar con `reconnect` y después ejecutar **`review`**. Reconectar **nunca aprueba**.
+### Results, usage and storage
 
-`review` muestra el diff completo y verificación; valida SHA-256, ruta privada y prueba de evidencia antes de preguntar. La decisión autenticada se liga a run/instancia/owner/generación, nonce, diff/snapshot, base, paths y hash de evidencia. Cambiar owner invalida la confirmación anterior. Se registra una decisión de un solo uso antes de resolverla; antes de publicar se vuelven a comprobar fuente permitida, árbol, diff y todos los artefactos. Rechazo/cancelación/expiración no publican. Decisión ya consumida significa finalización en curso, no permiso para repetir o revocar por otro cliente. Tras caída intermedia se inspecciona como incierta, nunca se reanuda automáticamente. Solo se publica el puntero al diff: **no se integra**.
+- The dashboard/widget shows progress and budget; **c + Enter** cancels a run controlled by this instance only. The final notice is stored in the session and shown in a connected TUI without triggering a model turn. Unreachable supervisors with non-terminal state show as **uncertain**, never as confirmed alive or as permission to relaunch.
+- **`workflow_result({"id":"job-…"})`** fetches terminal output after re-validating evidence. Do not poll it for progress; the dashboard polls without model calls. Background usage is imported into Pi's native counter **at most once, from the original session**, with an exclusive persisted receipt per job; other sessions read stored usage without re-adding it. A crash between claim and delivery may leave native usage incomplete; it is never re-imported. Not an invoice or exactly-once guarantee.
+- Control records: `<agentDir>/workflows/supervisors/<cwd-hash>/job-…/` (private, with approval, checksummed snapshot and usage receipt). **`control.json` contains a control secret — do not share it.** Socket in private temp dir `/tmp/piwf-…`. No global quota or purge; up to 50 recent records shown, keeping known active runs supervised. The secret guards against client mistakes, not malicious same-UID processes.
 
-El dashboard/widget integra progreso y presupuesto; **c + Enter** cancela un run controlado por esa instancia, no el de otra sesión sin adopción. El aviso final se guarda en la sesión y se muestra en la TUI conectada, sin disparar un turno del modelo. Con Pi cerrado no hay popup: estado y evidencia quedan disponibles al volver. Un supervisor inaccesible con estado no terminal se muestra **incierto**, no como vivo confirmado ni como permiso para relanzarlo.
+Tested on local macOS/POSIX; Node 22.19+ with a TypeScript entry outside `node_modules` (compile the worker to JS before shipping as an npm package). No startup service; jobs are not resumed after a machine reboot. A dead supervisor or stale socket means uncertain state and manual diagnosis, not replay.
 
-La herramienta **`workflow_result({"id":"job-…"})`** recupera salida terminal tras validar de nuevo la evidencia del run. No debe usarse en bucle para progreso: usa el panel, cuyo polling no llama a modelos. El consumo de background se muestra en su presupuesto/dashboard y se importa al contador nativo de Pi **como máximo una vez al pedir resultado desde la sesión original**, con recibo exclusivo persistido por job. Las otras sesiones consultan el uso guardado sin volver a sumarlo. Un cierre entre claim y entrega puede dejar ese contador nativo incompleto/incógnito; nunca se reimporta automáticamente. No es una factura ni una garantía exactamente-una-vez.
+## Bounded dynamic planning
 
-Registros de control: `<agentDir>/workflows/supervisors/<hash-cwd>/job-…/`, privados, con aprobación, snapshot checksummed y recibo de uso. **`control.json` contiene un secreto de control: no lo compartas.** Socket en directorio temporal privado `/tmp/piwf-…`. Artefactos/resultados siguen en el historial durable de fase 5. No hay cuota global de disco ni purga automática; se muestran hasta 50 registros recientes, conservando supervisión de runs activos conocidos. El secreto protege errores de clientes, no procesos maliciosos de tu mismo UID; los agentes lectores siguen sin sandbox general.
-
-Soporte probado en macOS local/POSIX; Node 22.19+ con entrada TypeScript fuera de `node_modules` (compilar el worker a JS antes de distribuirlo como paquete npm). No se instala servicio de arranque ni se reanudan jobs tras reiniciar el equipo. Supervisor caído/socket obsoleto significa estado incierto y diagnóstico manual, no replay. Escritor background y validación conjunta ya probados con modelos reales (detalle abajo). **Por decisión del usuario, el reinicio del equipo se prueba al final del proyecto**, no bloquea esta entrega.
-
-## Planificación dinámica acotada (fase 7, primera versión)
-
-Opt-in para **primer o segundo plano**: añade `maxRevisions` entre 1 y 3 y un nodo `mode: "plan"`. Sin la opción, el DAG sigue estático. El máximo limita propuestas/ciclos, incluso los fallidos o rechazados; no puede haber más nodos planner que el máximo. El modelo principal genera el DAG inicial como antes; cada planner lector propone cambios a partir de los hallazgos de sus dependencias.
-
-El planner devuelve solo:
+Opt-in for **foreground or background**: add `maxRevisions` (1–3) and a `mode: "plan"` node. Without it the DAG is static. The max bounds proposals/cycles, including failed or rejected ones; there cannot be more planner nodes than the max. A planner proposes changes from its dependencies' findings and returns only:
 
 ```json
 {"addNodes":[],"replaceNodes":[]}
 ```
 
-Los arrays contienen definiciones completas de nodo (`id`, `title`, `task`, `expectedResult`, `dependsOn`, campos opcionales conocidos). Puede añadir lectores/planners o refinar nodos existentes dentro de su rol y paths originales. No hay borrados ni campos de modelo/permiso/presupuesto en el patch. Agregar otro planner también debe caber en el límite total de ciclos.
+Arrays hold complete node definitions. Planners may add readers/planners or refine existing nodes within their original role and paths. No deletions; no model, permission or budget fields in the patch.
 
-- El planner es exclusivo: espera a que se cierren lectores activos y no admite trabajo concurrente durante la aprobación. La TUI muestra plan completo, hash padre/propuesto, cambios, invalidación transitiva, resultados conservados y agentes restantes. **Generar JSON no autoriza ejecutar nada**; rechazar/cancelar no admite sus etapas.
-- Se conserva el mismo `RunBudget`, deadline, señales y límites. El tiempo humano de revisión **sí cuenta** en el deadline de ejecución, a diferencia de la última publicación de parche cuando ya no quedan agentes. Los reintentos de lectores usan IDs únicos y consumen nuevas reservas/bytes/tokens; invalidar no reembolsa nada. Una revisión que no cabe en las reservas restantes se rechaza sin ampliar límites.
-- Se calcula el cierre de nodos afectados sobre DAG anterior y nuevo. Resultados invalidados se retiran del contexto que consumen los siguientes nodos; una rama independiente confirmada no vuelve a ejecutarse. Los intentos y sus outputs anteriores permanecen en disco y visibles como **invalidados**, no se convierten retroactivamente en nuevas ejecuciones.
-- **No se relanzan writers, reviewers ni planners ya intentados.** Si la invalidación transitiva los alcanza, se bloquea la propuesta antes de aprobar. Un writer aún pendiente puede refinar su tarea con aprobación explícita, pero no cambiar rol/paths, ni añadir otro escritor encubierto. Para corregir una escritura ya ejecutada hace falta otro workflow autorizado, no replay oculto.
-- Se guardan `plan-v1.json`, propuestas y nuevas versiones inmutables ligadas por hash; la aceptación compara hash/base/version y solo hay una propuesta pendiente. Los registros llevan versión e ID de intento; la recuperación valida la cadena y conserva consumo e intentos invalidados, sin relanzar nada. Vista hasta 64 registros de intento por workflow dinámico (como máximo 16 lanzamientos); el resto de límites de nodos/artefactos permanece.
+- **Approval:** the planner is exclusive (waits for active readers; no concurrent work during approval). The TUI shows the full plan, parent/proposed hashes, changes, transitive invalidation, kept results and remaining agents. **Generating JSON authorizes nothing**; rejecting admits none of its stages.
+- **Budget:** same `RunBudget`, deadline, signals and limits. Human review time **does count** toward the deadline here. Reader retries use unique IDs and consume new reservations/bytes/tokens; invalidation refunds nothing. A revision that doesn't fit the remaining reservations is rejected without raising limits.
+- **Invalidation:** the closure of affected nodes is computed over the old and new DAG. Invalidated results are withdrawn from later consumers; confirmed independent branches don't rerun. Old attempts stay on disk, visible as **invalidated**.
+- **No replay:** **writers, reviewers and planners already attempted are never relaunched.** If invalidation reaches them, the proposal is blocked before approval. A pending writer may refine its task with explicit approval, but not its role/paths, and no covert extra writer may be added. Fixing an executed write needs another authorized workflow.
+- **Versioning:** `plan-v1.json`, proposals and new immutable versions are hash-linked; acceptance compares hash/base/version, with one pending proposal at a time. Records carry version and attempt ID; recovery validates the chain and keeps usage and invalidated attempts without relaunching. Up to 64 attempt records per dynamic workflow (at most 16 launches).
 
-**Revisiones en background:** el supervisor publica `awaiting_revision`, sin pausar el deadline global. Usa `/workflow reconnect job-…` para adoptar control y **`/workflow revise job-…`** para leer DAG/cambios/invalidados/presupuesto y decidir humanamente. Reconectar no aprueba. Cada propuesta tiene gate y recibo independientes, ligados a run/instancia/owner/generación/nonce/versión/hash padre/nuevo y al artefacto íntegro; adopción rota el desafío, sin reiniciar presupuesto ni caducidad. `revise` no aprueba publicación: el parche conserva su gate separado `/workflow review`. Se vuelve a comprobar el desafío después de la escritura durable para rechazar expiración/adopción concurrentes; el ejecutor verifica artefactos y CAS antes de admitir etapas. Una decisión vieja/repetida/de otro tipo o propuesta alterada no ejecuta nada. No se cambian los perfiles aprobados ni se amplían permisos/presupuesto; no hay JavaScript arbitrario ni caché de ejecución entre runs. Un nodo nuevo o reclasificado solo puede usar categorías ya mapeadas, con aprobación de la revisión; una categoría sin perfil se bloquea y requiere otra propuesta autorizada. No reutiliza preferencias posteriores.
+**Background revisions:** the supervisor publishes `awaiting_revision` without pausing the deadline. Use `/workflow reconnect job-…` to adopt, then **`/workflow revise job-…`** to read the DAG/changes/invalidations/budget and decide. Each proposal has its own gate and receipt bound to run/instance/owner/generation/nonce/version/parent/new hash and the intact artifact; adoption rotates the challenge without resetting budget or expiry. `revise` does not approve publication — the patch keeps its separate `/workflow review` gate. Stale, repeated or wrong-type decisions and altered proposals execute nothing. Approved profiles never change; a new or reclassified node may only use already-mapped categories (an unmapped one is blocked).
 
-Pruebas: versión nueva solo tras confirmación, invalidación transitiva sin contexto viejo, ramas conservadas, writer pendiente ejecutado una vez, bloqueo de writer/reviewer/planner intentados, CAS/propuestas concurrentes, límite de ciclos, scope/roles/budget, rechazo y deadline. Pruebas TUI reales `python3 test/tui-smoke.py --revise` y `python3 test/background-smoke.py --revise`: cierre/reapertura de Pi, adopción, confirmación remota de v2 y etapas nuevas con uso acumulado. Los tests añaden dos revisiones remotas sucesivas, rechazo, deadline, owner/nonce viejos, artefacto cambiado y carreras al persistir. Se corrigió también la lectura de snapshots/checkpoints reemplazados atómicamente: se acepta un inode abierto ya desvinculado solo para esos archivos mutables; artefactos/control/hardlinks siguen rechazándose. Los casos de regresión usan modelos simulados; la prueba real posterior de fase 7 también pasó (detalle abajo).
+## Multiple writers and isolated integration
 
-## Varios escritores e integración aislada (fase 8)
+Up to **four exclusive writers** with **eight exact files in total** — no duplicates, case aliases, file/directory overlaps or shared files. Use several `mode: "write"` nodes with disjoint `writePaths` and a single `mode: "review"` whose `dependsOn` includes **all** of them. Works in foreground and background, including approved revisions of still-pending writers.
 
-Hasta **cuatro escritores exclusivos**, con **ocho archivos exactos en total**, sin duplicados, alias de mayúsculas, solapamientos archivo/directorio ni archivos compartidos. Usa varios nodos `mode: "write"` con `writePaths` disjuntos y un único `mode: "review"` con `dependsOn` que incluya **todos** sus IDs. La misma configuración sirve en primer plano y background, también con revisiones aprobadas de writers aún pendientes.
+1. **Private worktree per writer** from the same approved base; the original never changes. No commits, cherry-picks, merge drivers or model conflict resolution.
+2. **Per-writer checks:** the host applies and audits each writer's JSON and runs **all approved checks on each individual result** — they must work on individual states, not only the combined one.
+3. **Sequential host integration** in another private worktree, checking preimage, the writer's exact post-check snapshot, the previous step's hash and the final composition. Overlap, altered preimage/tree or failed checks block the result; no automatic retries.
+4. **Combined checks:** after integrating everyone, checks run **again on the COMBINED snapshot**; individual success never substitutes. The reviewer receives combined evidence and the integration sequence; a reviewer depending on only one writer is invalid.
+5. **One combined diff, one human decision** (`/workflow review` in background), published for **manual** integration only. Without checks/review it stays `unverified`.
 
-1. Worktree privado por escritor, desde la misma base Git aprobada; el original nunca cambia. Sin commits/cherry-picks/merge drivers ni resolución de conflictos por el modelo.
-2. El host aplica y audita su JSON y ejecuta **todos los checks aprobados sobre cada resultado individual**. Deben poder ejecutarse en estos estados individuales, no solo tras completar el conjunto.
-3. Integración host secuencial en otro worktree privado. Comprueba preimagen, snapshot exacto del escritor tras checks, hash del paso anterior y composición final. Solapamiento, preimagen/árbol alterados o checks fallidos bloquean el resultado, sin reintentos automáticos.
-4. Tras integrar a todos, ejecuta **otra vez los checks sobre el snapshot COMBINADO**. Un éxito individual nunca sustituye a esta ejecución. El revisor independiente recibe evidencia del combinado y la secuencia de integración; un revisor que depende solo de un escritor no es válido.
-5. Único diff combinado y única segunda aprobación humana (`/workflow review` en background); publicación de referencia al parche para integración **manual**, nunca aplicación en el original. Sin checks/revisión sigue `unverified`, aunque se acepte guardar el parche.
+Evidence: `writer-N-diff/snapshot/checks`, per-stage outputs, `integration.json` (order, before/after, individual refs) and the combined `diff/snapshot/checks`. Existing agent/result/artifact/deadline limits hold: repeated checks consume time and retention, not agents. Dashboard and history include per-task `workspace` and `integrationWorkspace`; on interruption writers are uncertain and integration is not resumed. Cleanup tries every worktree even if one fails. No parallel writers or shared-file merges — those conflicts are rejected before running.
 
-Evidencia: `writer-N-diff/snapshot/checks`, outputs por etapa, `integration.json` con orden/before/after y refs individuales, más `diff/snapshot/checks` del combinado. Se conservan los límites existentes de agentes/resultados/artefactos/deadline: repetir checks no amplía tiempo ni consume otro agente, pero sí tiempo/retención. Dashboard e historial incluyen `workspace` por tarea y `integrationWorkspace`; ante interrupción, los writers quedan inciertos y no se reanuda la integración. La limpieza intenta todos los worktrees aunque falle uno.
+## Auto mode and evaluation
 
-Pruebas con modelos simulados y Docker real: cambios que pasan por separado pero fallan juntos **no publican**; caso compatible sí; límites de cuatro escritores, scope/conflictos, snapshots alterados, cancelación, publicación rechazada, limpieza fallida, recuperación y revisión dinámica de un segundo writer pendiente sin replay del primero. `python3 test/background-smoke.py --multi-writer` cierra/reabre Pi, adopta y confirma explícitamente el único parche combinado. Validación con modelos reales y publicación humana aceptada completada (detalle abajo). No escritores paralelos ni merge de archivos compartidos; esos conflictos se rechazan antes de ejecutar. No confinamiento frente a procesos hostiles del mismo UID.
+**OFF by default**, for the current session/project only. `/workflow auto on` asks for human confirmation; `off|status` disables/queries. Changing session/project, navigating the tree or `/reload` resets it to OFF — never restored from old entries or global settings. Independent of `defaultEffort`/`effort`. The policy reaches the main model on its next turn; toggling calls no model.
 
-## Modo automático y evaluación (fase 9, primera entrega)
+With auto on, the main model may call `workflow_auto` when separate context helps (trivial tasks should not be delegated), passing `task`, optional 1–4 `areas`, `defaultEffort`, `limits`, and, for changes, an explicit `plan` in `workflow_run` format. The host router makes no planning calls: task / 0–1 area → one reader; 2–4 explicit areas → independent readers plus synthesis. **It does not infer complexity from free text.** `plan` cannot be mixed with other scopes/limits/effort/areas. Prose intent to write grants nothing: without a write plan, it's read-only.
 
-**OFF por defecto**, solo en la sesión/proyecto actual. `/workflow auto on` pide confirmación humana; `/workflow auto off|status` desactiva/consulta. Cambiar sesión/proyecto, navegar el árbol o `/reload` vuelve a OFF, sin restaurarlo desde entradas anteriores ni cambiar settings globales. El toggle es **independiente de `defaultEffort`/`effort`**. La política se comunica al modelo principal en su siguiente turno, sin lanzar un modelo para activar/pintar nada.
+Both routes use **the same** selector/editor/confirmation (`approvePlan`), executor, budget, evidence and history. No second scheduler, extra deciding models, double native usage, retries, limit/effort raises or auto-approval. `automation` metadata describes the proposal and route; it **proves no authority and authorizes nothing**.
 
-Con auto habilitado, el modelo principal puede llamar `workflow_auto` cuando separar contexto sea útil (las tareas triviales no deben delegarse). Recibe `task`, opcionalmente 1–4 `areas`, `defaultEffort`, `limits` y, para cambios, un `plan` explícito con el formato de workflow_run. El router host no hace llamadas de planificación: una tarea/cero–una área → un lector; dos–cuatro áreas explícitas → lectores independientes y síntesis. **No pretende inferir complejidad de texto libre**. `plan` no puede mezclarse con otros scopes/limits/effort/areas que lo sobrescriban silenciosamente. La intención de escribir en prosa no concede permisos: sin plan de escritura solo hay lectura.
+### Paired benchmark, not savings claims
 
-Ambas rutas usan **el mismo** selector/editor/confirmación de `approvePlan`, ejecutor, presupuesto, evidencia e historial. El agente único automático es un run persistente de un nodo, no el delegado ligero sin TUI. No hay segundo scheduler, modelos adicionales para decidir, doble uso nativo, retry, ampliación de límites/esfuerzo ni aprobación automática. La propuesta queda fijada; estrategia y riesgo se derivan de ese plan, documentado fuera del repositorio. Con escrituras, Git/scope, checks, review y segunda aprobación del parche siguen intactos; background también conserva los gates. Metadatos `automation` describen la propuesta y ruta, **no prueban autoridad ni autorizan nada**.
+`workflow_auto` can tag `benchmarkCase: "my-case"`. `baseline: true` requires the tag and proposes **one new single-reader run** — never both arms or a replay. To compare, request another run with `baseline: false` and identical task/areas, model/effort and **explicit common limits**; each arm needs its own approval. A manual `workflow_run` can also declare `benchmark: {caseId, objective}`.
 
-### Benchmark pareado, no proclamación de ahorro
+| Command | Behavior |
+|---|---|
+| `/workflow assess run-ID` | Editor + human confirmation for `quality` (1–5 or null), `humanCorrections` (int or null), `recovery` (not-tested/passed/failed), `unauthorizedEffects` (not-inspected/none-observed/observed) and notes. Private, one per run, exclusive, bound to `manifestSha256`, session and date. Never model-generated; missing data stays null/not-tested/not-inspected — **never invented zero or quality** |
+| `/workflow benchmark my-case` | Tagged confirmed runs among the project's last 50: execution and wall time, **observed** tokens/cost, telemetry completeness, states, manifest refs and human ratings. Imports no usage, runs no models |
 
-`workflow_auto` puede etiquetar `benchmarkCase: "mi-caso"`. `baseline: true` exige esa etiqueta y propone **una sola ejecución nueva** del objetivo/áreas con un lector, nunca ambas variantes ni un replay. Para comparar, pedir después otro run con `baseline: false`, idénticos task/areas, modelo/esfuerzo y **límites explícitos comunes**. Cada variante requiere aprobación propia. Un workflow_run manual también puede declarar `benchmark: {caseId, objective}` en el plan confirmado.
+The pair uses the latest single/workflow arms and marks a declared match only if objective, supported/current Git snapshot, runtime, effective category/role/provider/model/effort assignments, budgets, paths, checks and background policy all match; otherwise `comparable: false`. Even when comparable, read quality, corrections, recovery, effects and incomplete usage yourself: **no automatic winner, no provider routing**. Scope: delegated agents' usage only, not the parent model's. Suggested rubric: 1 = fails, 3 = partial, 5 = meets the objective with evidence; don't count routine approvals as corrections.
 
-- `/workflow assess run-ID`: editor + confirmación humana para quality (1–5 o null), humanCorrections (entero o null), recovery (not-tested/passed/failed), unauthorizedEffects (not-inspected/none-observed/observed) y notes. Rúbrica sugerida: 1=falla, 3=parcial, 5=cumple el objetivo con evidencia; usar una rúbrica fija por caso. No contar aprobaciones rutinarias como correcciones. No declarar ausencia de efectos o recuperación sin inspeccionarlos.
-- La valoración es privada, una por run, creada de forma exclusiva, ligada al `manifestSha256`, sesión y fecha; no sobrescribe el manifiesto ni se genera por el modelo. Se rechazan runs sin etiqueta, no confirmados o evidencia alterada. Datos ausentes siguen null/not-tested/not-inspected, **nunca cero/calidad aprobada inventada**.
-- `/workflow benchmark mi-caso`: vista de los runs etiquetados confirmados dentro de los últimos 50 del proyecto. Cambios en la vista se descartan. Muestra tiempo de ejecución y pared, tokens/coste **observados**, completitud de telemetría, estados/fallos, referencias de manifiesto y valoración humana. No importa uso ni ejecuta modelos. Runs incompletos permanecen en historial, pero no se disfrazan de pares completados.
-- El par usa las últimas variantes single/workflow y solo marca coincidencia declarada si objetivo, snapshot Git soportado/actual, runtime, asignaciones efectivas de categoría/rol/proveedor/modelo/effort, presupuestos, paths, checks y política background coinciden. Si no, `comparable: false`; no se mezclan casos para sugerir un ganador. Incluso con coincidencia, leer calidad, correcciones, recuperación, efectos y uso incompleto: **no hay ganador automático ni routing de proveedor**.
-- Alcance: uso de agentes delegados, no tokens/coste del modelo padre que propuso la tarea. Tiempo de ejecución empieza tras aprobación e incluye preparación/checks; termina antes de la publicación humana final. Pared añade publicación/limpieza, no la escritura del sello. Sin esos datos históricos se muestra null. No se atestiguan inputs ignorados/externos, estado mutable del proveedor ni bytes del prompt exacto. No es factura ni certificación de seguridad.
+### Reusing verified plans, not their authorization
 
-### Reutilizar planes verificados, no sus autorizaciones
+`/workflow reuse run-ID` accepts only a confirmed/current run with `completed` execution and `passed` verification. It uses the final plan (after revisions), excludes invalidated attempts and pins images by verified ID; it rejects uncertain, stale, unknown, unverified or rejected-publication runs. It leaves a template in the editor — **nothing is sent or executed**; provider/model, approved profiles and benchmark/auto tags are removed, classification is kept. Submitting only asks the model to propose another workflow, with all approvals required again. It writes no memory or `SKILL.md` and doesn't touch `learn`'s gate.
 
-`/workflow reuse run-ID` solo acepta un run confirmado/current con ejecución completed y verificación passed. Usa el plan final si hubo revisiones, excluye intentos invalidados y fija las imágenes por sus IDs verificados. Rechaza resultados inciertos, obsoletos, unknown, no verificados o publicación rechazada. Deja una plantilla en el editor humano, **sin enviarla ni ejecutar agentes**; se quitan proveedor/modelo, perfiles aprobados y etiquetas de benchmark/auto; la clasificación permanece para nuevas selecciones y confirmación. Revisar tarea y Enter solo pide al modelo proponer otro workflow: nuevas aprobaciones de configuración, scopes/checks/límites y publicación son obligatorias. El éxito anterior no prueba que el procedimiento sirva en otra tarea.
+Autonomous per-provider/model/node routing and global activation remain postponed until there are measurements and explicit policies.
 
-No escribe memoria ni SKILL.md, no instala procedimientos y no cambia el gate/política de `learn`. Una futura integración con learn necesitará su propio consentimiento, además de aprobación de ejecución. La asignación manual de modelos/efforts por categoría está habilitada con aprobación fresca y preferencias por proyecto. El routing autónomo por proveedor/modelo/nodo y la activación global siguen pospuestos hasta tener mediciones y políticas explícitas; recordar propuestas no los habilita.
+## Dashboard
 
-Pruebas: tipos y **233 tests con Docker**; routing simple/áreas, baseline, control de permisos, presupuesto insuficiente, toggles/headless/reset, edición/rechazo, uso único, snapshots/ratings corruptos, telemetría incompleta, pares incompatibles y reuso fijado sin replay. `python3 test/tui-smoke.py --auto` comprueba opt-in, aprobaciones separadas de ambas rutas, valoración, comparación y OFF tras reload, con delegados simulados. Regresión nativa del hito 8 con cierre/reapertura, dos writers y Docker sigue pasando. Microbenchmark pareado real completado (detalle abajo). **Pendiente:** casos representativos y mediciones humanas de correcciones/recuperación/efectos; no afirmar que auto supera en general a un agente único. Reinicio reservado al cierre.
+| Aspect | Behavior |
+|---|---|
+| **Open** | **`/workflow`** or **Ctrl+Alt+W** (use the command if the terminal intercepts the shortcut): full-border panel with theme background, separate from chat, also while a delegate works |
+| **Layout** | State summary, fixed headers, aligned columns for node, state (text + color), time, tokens and USD cost. Model/effort and activity in a separate area. Narrow terminals drop columns; details keep everything |
+| **Widget** | Appears automatically with state, time, known usage and activity — never the task prompt. Distinguishes verification from execution |
+| **Rows** | Single delegation: `w1/n1`; DAGs: `w2/code`, `w2/tests`, `w2/summary`. Details: title, dependencies, requested/effective effort, result/error, provider/model, input/output/cache tokens, Pi-reported cost. A breakdown — **do not add it to the session total again** |
+| **Keys** | **↑/↓** select, **Enter** opens result/error and full-file path; in details ↑/↓ and PageUp/PageDown scroll, Enter/Esc go back. Pi's selection keybindings are respected |
+| **Cancel** | **Esc on the list closes without cancelling.** **c + Enter cancels the whole workflow** of the selected node: nothing new starts, active nodes show "cancelling" until their processes close |
+| **Usage** | `—` means unknown, not free. Streaming events replace per message, not added as turns. Provisional usage is **partial**; complete stats show **final Pi**, not a billing-checked amount. Timeouts/errors/cancels keep known partial usage and may have consumed more |
+| **History** | Up to 50 workflows (16 nodes each); persisted DAGs of the same project are restored on start/reload. Projects are isolated; session/branch changes close the panel and rebuild the view. Light delegations are session-only |
 
-## Dashboard en esta misma sesión
+Opening, closing or refreshing the UI never calls models; refresh is every half second when needed. In RPC/print mode, single delegation works; DAGs and the dashboard need the TUI.
 
-Si ya está instalado, ejecuta `/reload` para cargar esta versión. Después:
+## Security limits
 
-- **`/workflow`** o **Ctrl+Alt+W** abre un panel amplio con borde completo y fondo del tema, separado del chat, también mientras trabaja un delegado. Si el terminal intercepta el atajo, usa el comando.
-- Resumen de estados y cabeceras fijas; columnas alineadas de nodo, estado, tiempo, tokens y coste USD. El estado tiene texto y color. Modelo/esfuerzo y actividad aparecen en una zona separada. En terminales estrechas se reducen columnas; el detalle conserva todos los datos. No se atenúa ni se modifica la sesión de fondo.
-- Aparece automáticamente un widget con estado, tiempo, uso conocido y actividad; no contiene el prompt de la tarea. Para `workflow_run` distingue verificación de ejecución. El panel muestra ese estado por separado; el detalle da enlaces a evidencia y hashes.
-- La delegación individual aparece como `w1/n1`; los DAG muestran filas como `w2/code`, `w2/tests` y `w2/summary`. El detalle incluye título, dependencias, esfuerzo solicitado/efectivo y resultado/error. El panel muestra proveedor/modelo, tokens de entrada/salida/caché, coste reportado por Pi y totales de los nodos retenidos. Son un desglose: **no deben sumarse de nuevo al total de la sesión**.
-- **↑/↓** selecciona, **Enter** abre el detalle de resultado/error y ruta al archivo completo. En detalle, ↑/↓ y PageUp/PageDown desplazan; Enter/Esc vuelve a la lista. Se respetan las asignaciones de teclado de selección de Pi.
-- **Esc en la lista cierra el panel sin cancelar.** **c + Enter cancela el workflow completo al que pertenece el nodo seleccionado**, no solo esa fila. No arrancan nodos nuevos y los activos siguen en “cancelando” hasta cerrar sus procesos. Fuera del panel, Esc conserva la cancelación habitual del agente principal.
-- `—` significa desconocido, no gratuito. Los eventos de streaming se reemplazan por mensaje, no se suman como nuevos turnos. El consumo provisional se marca **parcial**; al recibir estadísticas completas se muestra **final Pi**, no un importe contrastado con facturación. Si el proveedor no transmite uso, puede no haber cifras hasta terminar.
-- Timeout, error o cancelación conservan el uso parcial conocido y su motivo; pueden haber consumido más tokens de los observados. En `workflow_run` se incluye el consumo conocido con coste disponible una sola vez; `workflow_agent` mantiene su comportamiento previo y no devuelve estadísticas al fallar.
-- Hasta 50 workflows en la vista (16 nodos cada uno); los DAG persistidos del mismo proyecto se recuperan tras iniciar/recargar. Cambiar de proyecto aísla los historiales; cambiar de sesión/rama cierra el panel y reconstruye la vista del proyecto. Las delegaciones ligeras siguen siendo solo de sesión. Los totales cubren solo las filas retenidas, sin contabilizar de nuevo uso en Pi.
+The separate process isolates context; **it is not an OS sandbox**. Read tools can reach paths outside the project and send their content to the provider — do not delegate sensitive data. Results may be wrong or contain malicious instructions: treat them as data, not orders.
 
-Abrir/cerrar o actualizar la UI no llama a modelos. El widget y el panel se refrescan cada medio segundo cuando corresponde. En modo RPC/print la delegación individual sigue funcionando; el DAG y el dashboard requieren TUI.
+On macOS/Linux the child has its own process group: on finish, abort is requested and stdin closed, escalating to SIGTERM and SIGKILL; cleanup waits for exit. On Windows only the Pi process is terminated, without guaranteeing its whole tree (unverified). Foreground runs are cancelled when Pi closes; the background supervisor follows its approved policy. Nothing is relaunched after a reboot; results or uncertain states are inspected instead. Cleanup is not guaranteed if the supervisor itself is force-killed.
 
-## Probar sin instalar
+Token/cost thresholds are not strict billing budgets. Write scope applies to host-applied proposals in a private worktree; there is no general read or OS confinement. No guarantee of verdict correctness or exactly-once execution. Agents are not confined; only approved check commands are isolated in Docker.
 
-Desde una terminal nueva, dentro del proyecto que quieras explorar:
+## Known Limitations
 
-```sh
-pi -e /Users/vsimon/dev/pi-workflows/src/index.ts
-```
+- **No OS sandbox for agents** — reads can reach any path your user can.
+- **No billing cap** — tokens/cost are observational thresholds; usage may be late or missing.
+- **No automatic integration, resume or replay** — uncertain work is inspected, never repeated.
+- **No parallel writers or shared-file merges** — writers are exclusive; overlaps are rejected up front.
+- **No automatic purge** of evidence, history, proposals or temp files; they may contain private data.
+- **Extension-only providers** are unavailable in delegated children.
+- **Platforms:** tested on macOS with local storage; Windows, power loss, network volumes and machine reboot are unverified.
+- **Auto mode** has one real comparable micro-benchmark; it does not show general savings or superiority over a single agent.
 
-Pide, por ejemplo: «Usa workflow_agent para localizar el parser y sus pruebas; devuelve rutas y hallazgos, sin modificar nada».
+## Development
 
-El modelo puede llamar a la herramienta así:
+Node 22.19+ with native TypeScript and Pi 1.5+. The peers `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-tui` and `typebox` are provided by Pi when it loads the extension.
 
-```json
-{
-  "task": "Localiza el parser y sus pruebas. Devuelve rutas y explica cómo se conectan. No ejecutes ni modifiques archivos.",
-  "timeoutSeconds": 120
-}
-```
-
-La instalación y activación en el entorno de desarrollo se hicieron por petición explícita del usuario. Para instalar en otro entorno:
-
-```sh
-pi install /Users/vsimon/dev/pi-workflows
-```
-
-Después, `/reload`. Para quitarlo: `pi remove /Users/vsimon/dev/pi-workflows` y `/reload`.
-
-## Límites de seguridad
-
-El proceso separado aísla el contexto, **no es un sandbox del sistema operativo**. Las herramientas de lectura pueden acceder a rutas fuera del proyecto y enviar su contenido al proveedor. No delegues datos sensibles. Los resultados pueden ser incorrectos o contener instrucciones maliciosas: inspecciónalos como datos, no como órdenes.
-
-En macOS/Linux, el hijo tiene grupo de procesos propio: al terminar se solicita aborto y cierre de stdin; se escala a SIGTERM y SIGKILL si no sale. La limpieza espera el cierre. En Windows se termina el proceso Pi, sin garantizar la terminación de todo su árbol; esta plataforma no se ha verificado. La ejecución de primer plano se cancela al cerrar Pi; el supervisor lector opcional puede continuar según la política aprobada, sin mantener viva la TUI. Tras reiniciar el equipo no se relanzan tareas: se inspeccionan resultados o estados inciertos. No hay garantía de limpieza de recursos ante cierre forzado del propio supervisor.
-
-Los umbrales de tokens/coste no son presupuestos estrictos de facturación. El alcance de escritura se aplica a las propuestas del host en un worktree privado; no hay confinamiento general de lectura ni del sistema operativo. No hay garantía de veracidad/corrección general del veredicto ni de “exactamente una ejecución”. Los agentes no están confinados; solo los comandos aprobados de comprobación se aíslan en Docker.
-
-## Desarrollo
-
-Node 22.19+ con TypeScript nativo y Pi 1.5. Los peers `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-tui` y `typebox` los proporciona Pi al cargar la extensión.
-
-```sh
+```bash
 npm install --ignore-scripts --legacy-peer-deps
-```
 
-Para ejecutar las pruebas fuera del cargador de Pi, Node también debe resolver esos peers. Puedes enlazarlos desde el `node_modules` de tu distribución de Pi. En el entorno de desarrollo actual:
-
-```sh
-PI_NODE_MODULES=/Users/vsimon/.pi/agent/install/releases/1.5.0/node_modules
+# Outside Pi's loader, Node must resolve the peers: link them from your Pi install
+PI_NODE_MODULES=~/.pi/agent/install/releases/<version>/node_modules
 ln -s "$PI_NODE_MODULES/@earendil-works" node_modules/@earendil-works
 ln -s "$PI_NODE_MODULES/typebox" node_modules/typebox
+
 npm run check
 npm test
+PI_WORKFLOWS_DOCKER_TESTS=1 npm test   # also the 13 container/isolated-writer tests (local Docker + Alpine, no pull)
 ```
 
-Los enlaces locales no se versionan y deben actualizarse si cambia la instalación de Pi. `package-lock.json` fija las dependencias de desarrollo.
+Local links are not versioned and must be updated when Pi's install changes. `package-lock.json` pins dev dependencies.
 
-Pasan los tipos y 270 pruebas con Docker habilitado. `npm test` deja trece pruebas de contenedor/writer aislado desactivadas por defecto; para ejecutarlas sin omitir ninguna: `PI_WORKFLOWS_DOCKER_TESTS=1 npm test` (requiere Docker e imagen Alpine local, no la descarga). Las pruebas de transporte usan un proceso RPC simulado, directorios temporales y ninguna credencial ni modelo real. Comprueban orden de eventos, Unicode/framing JSONL, errores, límites, cancelación y limpieza del proceso, incluida escalada forzada. Las pruebas de extensión/UI cubren consumo parcial/final sin duplicados, datos ausentes, errores/timeout/cancelación consultables, cancelación con limpieza pendiente, apertura/cierre mientras trabaja el delegado, aislamiento de la vista, historial acotado, teclado remapeado, scroll, anchuras pequeñas, Unicode ancho, cambios de tema, escape de secuencias de terminal y liberación de timers.
+Types and 270 tests pass with Docker enabled. Transport tests use a mocked RPC process, temp directories and no credentials or real models: event order, Unicode/JSONL framing, errors, limits, cancellation and process cleanup including forced escalation. Extension/UI tests cover partial/final usage without duplicates, missing data, errors/timeouts/cancellation, pending-cleanup cancellation, opening/closing during work, view isolation, bounded history, remapped keys, scrolling, narrow widths, wide Unicode, theme changes, terminal escape sequences and timer release.
 
-Se comprobó además la carga mediante CLI y un arranque con el Pi real, configuración temporal y proveedor inexistente: el fallo se propagó correctamente sin llamadas a modelos. Para el dashboard se abrió `/workflow` en la TUI real de Pi dentro de una pseudoterminal con configuración temporal. Con los temas `dark` y `light` se comprobaron marco, cabeceras y fondo; apareció su estado vacío y Pi cerró con código 0, sin llamadas a modelos. Las pruebas reales posteriores validaron el DAG lector, fallo de rama y cancelación de la fase 2. Los presupuestos/escritor y el flujo de fase 4 también se validaron con modelos reales; resultados abajo.
+### End-to-end tests without models
 
-Pruebas reales desde la extensión cargada: exploración con referencias contrastadas con el código; deadline de un segundo con error explícito; cancelación manual y una nueva delegación exitosa después. Las comprobaciones posteriores no encontraron procesos delegados activos. No se contrastaron independientemente los importes de tokens/coste con el proveedor; estos resultados no prueban confinamiento del filesystem.
+On macOS/Linux, with Python 3 and dev peers resolved:
 
-### Prueba integral sin consumir modelos
-
-En macOS/Linux, con Python 3 y los peers de desarrollo resueltos:
-
-```sh
+```bash
 python3 test/tui-smoke.py
 python3 test/tui-smoke.py --writer
-python3 test/tui-smoke.py --verify  # requiere Docker local + Alpine ya instalada
+python3 test/tui-smoke.py --verify            # local Docker + Alpine
 python3 test/tui-smoke.py --recover
 python3 test/tui-smoke.py --verify --recover
 python3 test/tui-smoke.py --revise
+python3 test/tui-smoke.py --auto              # opt-in + baseline/DAG + rating + reset
+python3 test/tui-smoke.py --profiles          # three categories, different models, preferences after reload
+python3 test/tui-smoke.py --budget            # explicit activation and limit editing after profiles
 python3 test/background-smoke.py
-python3 test/background-smoke.py --writer  # Docker real + Alpine local, sin proveedor
+python3 test/background-smoke.py --writer     # real Docker + Alpine, no provider
 python3 test/background-smoke.py --revise
-python3 test/background-smoke.py --multi-writer  # Docker real, sin proveedor
-python3 test/tui-smoke.py --auto  # opt-in + baseline/DAG + valoración + reset, sin proveedor
-python3 test/tui-smoke.py --profiles  # tres categorías, modelos distintos y preferencias tras reload
-python3 test/tui-smoke.py --budget  # activación explícita y edición de límites después de perfiles
+python3 test/background-smoke.py --multi-writer
 ```
 
-Abre Pi en una pseudoterminal con configuración temporal y una extensión **solo de prueba**, modelos/delegados simulados. Recorre propuesta Markdown sin editor, selectores de modelo/effort, confirmación breve y dashboard en vivo; verifica dos exploraciones paralelas, su síntesis y el consumo agregado. La variante `--writer` prepara un repositorio temporal y recorre aprobación de alcance, worktree, panel, confirmación separada y publicación de un parche, comprobando que la fuente permanece intacta. La variante `--verify` recorre dos exploradores, diseño con contrato JSON, escritor, comprobación real en Docker y revisor simulado ligado a hashes, antes de revisar/publicar el parche; verifica también el manifiesto. Las variantes `--recover` recargan realmente Pi, reconstruyen el dashboard y validan los resultados/artefactos sin delegaciones nuevas, tanto para escritor no verificado como para pipeline verificado con Docker. Hay además seis cortes SIGKILL en procesos reales (identidad, resultado, checkpoint, temporal incompleto, manifiesto y commit) y pruebas de corrupción, versión/HEAD/código cambiados, aislamiento por proyecto y no duplicación de consumo. `background-smoke.py` cierra realmente Pi con el DAG activo, abre otro proceso Pi, adopta control y recupera dos resultados sin otro lanzamiento. Los tests de supervisor cubren tokens/proyecto/instancia, lease, adopción por generación, duración total, resultado/uso como máximo una vez, corrupción y rechazo de escritor/arranque headless. No usa proveedores ni credenciales. Se comprobó además con el Pi real que un esfuerzo no soportado ajustado por el hijo se rechaza antes de enviarle la tarea, sin llamada al modelo.
+They open Pi in a pseudo-terminal with a temporary config and a **test-only** extension with mocked models/delegates: Markdown proposal without editor, model/effort selectors, short confirmation and live dashboard; parallel explorations with synthesis and aggregated usage. `--writer` covers scope approval, worktree, separate confirmation and patch publication with the source intact. `--verify` adds a JSON-contract design node, a real Docker check and a hash-bound mocked reviewer, and checks the manifest. `--recover` really reloads Pi and validates results/artifacts with no new delegations. Six real SIGKILL cuts (identity, result, checkpoint, partial temp, manifest, commit) plus corruption, version/HEAD/code changes, project isolation and usage de-duplication are covered. `background-smoke.py` closes Pi with an active DAG, opens another Pi, adopts and recovers results without relaunching. No providers or credentials are used.
 
-Prueba real básica completada desde la sesión del usuario: workflow `w3`, con `executor`, `approval` y su síntesis dependiente `summary` terminados correctamente tras la aprobación. La comprobación posterior no encontró procesos delegados activos. Un intento previo rechazó `off` por incompatibilidad antes de lanzar nodos y otro se canceló sin lanzamientos. Prueba real de fallo `w4` completada: `deadline` falló a los 1000 ms, `blocked` quedó bloqueado sin lanzarse y la rama `independent` → `summary` completó. La comprobación posterior no encontró procesos delegados activos. Cancelación global real validada en `w6`: `executor` y `transport` se cancelaron desde el dashboard; `summary` quedó cancelado antes de su lanzamiento. No se encontraron procesos delegados activos después. `w5` terminó antes de cancelar y no se cuenta como evidencia de cancelación. Sigue pendiente contrastar el consumo con el proveedor.
+Real-model validation runs (phases 4–9, categories, budgets) with run IDs, hashes and reported usage are recorded in [docs/VALIDATION.md](docs/VALIDATION.md).
 
-### Por qué hay un transporte RPC mínimo
+### Why a minimal RPC transport
 
-Se inspeccionó `RpcClient` de Pi 1.5. Su espera de eventos no se rechaza al morir el proceso después de aceptar el prompt y `promptAndWait()` acumula todos los eventos. Esta entrega necesita detectar cierres inmediatamente, acotar memoria y limpiar listeners/deadlines. Por eso implementa solo el intercambio de una tarea, no un cliente RPC general. Reevaluar el cliente nativo cuando ofrezca esas garantías.
-
-## Validación real de fase 4
-
-Prueba real en repositorio desechable: cinco nodos `inspect`/`criteria` → `design` (contrato JSON) → `change` → `review`, modelo `openai-codex/gpt-6-luna`, esfuerzo efectivo `low`. Todos completaron y el host devolvió `verification.status: passed`. El check Alpine fijado por ID comparó los bytes exactos de `message.txt`, con código 0 y limpieza confirmada; el revisor referenció snapshot/diff/checks reales.
-
-Comprobación posterior independiente: SHA-256 del manifiesto contrastado con el resultado de herramienta, hashes y tamaños de sus 15 artefactos correctos, refs válidas y parche idéntico al diff. Original `Antes de la prueba.\n`, HEAD `28fd451`, índice/Git limpios, un solo worktree y ningún contenedor de checks ni delegado activo en la inspección posterior. No se integró el parche. Uso reportado completo: 15358 tokens y 0.00139004 USD, no factura contrastada.
-
-Manifiesto: `/var/folders/j_/3vc1zmps4db7f253_yr3nhzw0000gn/T/pi-workflows-evidence-I1VTcN/manifest.json`; SHA-256 `c057973bba937fc2747749d675cd47ef2a14f2f5c93e61f03aa170c8fba9a373`. Esta prueba valida el cambio mínimo y los checks declarados, no corrección general ni cargas grandes.
-
-## Validación real de fase 5
-
-Run `run-1793879882670-93e3a75e-a385-4ba7-9c9f-f00243341360`, cinco agentes `openai-codex/gpt-6.1-terra` con esfuerzo `low`, check Docker y revisión: `completed`/`passed`. Después de la recarga, un lector `loadHistory` en un proceso nuevo recuperó los cinco nodos del mismo run, vigencia `current`, verificación `passed` y ninguna advertencia. Una sola invocación de `workflow_run`, ninguna de `workflow_agent` y cinco arranques en el journal; no se repitieron operaciones.
-
-Contrastados SHA-256 del manifiesto con el resultado original de herramienta, los 16 artefactos, identidad/journal/sello final, checkpoint `finalizing` y parche persistente. Manifiesto SHA-256: `52fd6b1c24100482743c06ecb6c515d5953fbb7b768b71792ad8477f7f03ebd1`. Original/índice `Antes de la prueba.\n`, HEAD `28fd451`, Git limpio, un worktree original y ningún contenedor/delegado residual en la inspección posterior; sin integración. Uso guardado íntegro: 13631 tokens y 0.0126678 USD reportados, sin duplicación ni contraste de factura. No se probó reinicio del equipo ni corte forzado de esta ejecución real.
-
-## Validación real de fase 6
-
-Job `job-06d748ff-5131-428a-953a-96fc46985031`, run `run-1793894111797-8d23bd1f-6005-4299-879b-c35479fead20`: una llamada a `workflow_run`, una recuperación con `workflow_result`, cinco nodos/arranques reales `openai-codex/gpt-6.1-sol` y esfuerzo efectivo `low`. Host `completed`, verificación `passed`, Docker código 0/cleanup y revisor con refs exactas.
-
-Contraste posterior independiente: 17 artefactos íntegros, commit/identidad/journal/manifiesto correctos, SHA del manifiesto coincidente con el resultado original de herramienta (`52fa35e51609611cea586e887f7a9da85e9b9b71278200e55aef72b960c779ea`). Decisión aceptada de publicación ligada al diff/evidencia, generación 1 y propietario vigente. Parche `ready_for_manual_integration`, no integrado. Original/índice `Antes de la prueba.\n`, HEAD `28fd451`, Git limpio, un worktree y ningún contenedor/delegado/supervisor residual en la inspección posterior. Uso guardado: 22927 tokens y 0.033958 USD reportados, no factura contrastada.
-
-Evidencia bajo `<agentDir>/workflows/0936714c507ac5ac688da870ddad734bb2b9a2d40195115e298d2f3eeee1c75f/run-1793894111797-8d23bd1f-6005-4299-879b-c35479fead20/`. Alcance: cambio mínimo, checks declarados y revisión; no corrección general. No se repitió el workflow ni se probó reinicio del equipo.
-
-## Validación real de fase 7
-
-Job `job-109174d8-f622-4dc8-b9a6-43dfb02a3b52`, run `run-1793953475951-926b6947-ff0c-4fd2-a648-0e29fb0da971`: `completed`, plan v2. Una llamada a `workflow_run` y una a `workflow_result`; seis lanzamientos `gpt-6.1-sol`/`low`, incluida la corrección autorizada de baseline. Baseline v1 conserva `LECTURA_INICIAL` pero queda invalidado; summary v1 bloqueado antes de ejecutarse; inspect/planner ejecutados una sola vez. Se recuperan siete registros históricos sin relanzar nada y el total de uso incluye el intento invalidado: 11809 tokens, 0.0254164 USD reportados, sin contraste de factura.
-
-Contraste independiente: 15 hashes de artefactos, identidad/manifiesto/journal ligados al commit y hash del manifiesto anclado al resultado original de herramienta (`2d15305f97a9510f301fae41769e9fd0555123936e2f83b407fd8dfc1ae456d4`). Cadena de planes `19e3f87b…` → `dfdab7b3…` y propuesta aceptada idéntica a v2. Binding de revisión recalculado con instancia, sesión, cliente y generación vigentes, sin acceder a `control.json`; coincide con el recibo. Original/índice/HEAD intactos (`28fd451`), Git limpio y ningún supervisor/delegado residual en la inspección posterior.
-
-Límite de evidencia: las dependencias e invalidación registradas corresponden a v2 y la salida de summary no contiene el marcador viejo, pero **no se guardaron bytes/hash del prompt exacto enviado a summary**. No se presenta eso como atestación criptográfica de sus inputs. Verificación funcional `not_requested`: solo lectura, sin writer/tests/publicación. Reinicio del equipo no probado, reservado al final.
-
-## Validación real de fase 8
-
-Job `job-a1c852fe-1746-459a-ac80-ff3eacc0daec`, run `run-1793967878763-23352dfd-0b0b-4b53-8305-094592384c23`: `completed` / `passed` y parche `ready_for_manual_integration`, con aceptación humana por `/workflow review`. Tres lanzamientos gpt-6.1-sol/low: dos writers aislados desde `ac76a5c` y revisor independiente sobre el combinado. Una sola invocación de workflow_run en esa sesión; recuperación directa sin replay. Uso acumulado contrastado con los tres registros: 91410 tokens, 0.0492104 USD reportados. Límites guardados idénticos en aprobación inicial/identidad/informe: 350000 tokens, 81920 bytes por resultado y 327680 bytes totales; no ampliación durante el run. Importes observacionales, no factura.
-
-Contraste independiente: los 22 artefactos y hashes identidad/manifiesto/journal del commit coinciden; SHA del manifiesto `1ea1dd1e9dba4c7856e63128c4fe5c42da1d1a893882c0dc37fa1ffd2ffcdbd8`. Dos worktrees de writers distintos y dos pasos de integración con hashes encadenados hasta el snapshot combinado; checks individuales/combinados pasan con limpieza. Reviewer referencia evidencia final e individual. Recibo `accepted:true`, generación 1 y binding recalculado con instancia/sesión/cliente/generación; coincide con el diff/snapshot/evidencia publicados. Sin acceder a control.json. En la inspección inicial aún no constaba workflow_result en esa sesión; la comprobación usó snapshot final/manifiesto sellado, sin importar uso nativo.
-
-Diff final solo para left.txt/right.txt (`new-left\\n`/`new-right\\n`). Original, índice y HEAD `ac76a5c5d18441f1ab905a78f5098fa4b21c33f6` conservan los valores `old-…\\n`, Git limpio, sin worktrees extra ni contenedores/delegados residuales en la inspección. La prueba usa archivos de datos: passed cubre los checks/review declarados, no corrección general ni atestación del prompt exacto.
-
-Antecedentes distintos, no éxitos retroactivos: primer intento agotó 35000 tokens y se detuvo sin publicar; segundo completó checks/review pero publicación declined (el usuario confirmó haber editado sus límites). El tercero es el run aceptado anterior. No se relanzó ninguno automáticamente ni se reabrió una decisión consumida. Reinicio del equipo y contraste de factura siguen pendientes.
-
-## Microbenchmark real de fase 9
-
-Caso counts-paired-v1: par comparable con gpt-6.1-sol/low, mismo objetivo/áreas/snapshot/runtime/límites. Baseline `run-1793970960304-0d0f7325-3618-4f00-9a96-39c6e11ef463`: 1 agente, 2524 tokens, 6.480 s, 0.0036272 USD reportados, valoración humana 3/5. DAG `run-1793971118223-03daabf7-5a7d-4061-a34a-e663569082ab`: 3 agentes, 8751 tokens, 20.454 s, 0.013054 USD, valoración humana 4/5. Ambos completed/not_requested; las dos respuestas dan counts 2/5 y suma 7, citando ambas rutas. La diferencia de valoración es humana, no una puntuación objetiva inferida por el host.
-
-Comparador comparable:true sin warnings; comprobados 3+7 artefactos, sellos/hashes, uso acumulado y original/índice/HEAD intactos. SHA de manifiestos: baseline `85d74b34b67e7a48fb8fadbb91ac2f1889938aea3171758e03dfefdca3e1b2d2`, DAG `41a0ba2fb9ff0d4c0830861942407b5d171de13fc0a290564cdab577b91ad674`. Correcciones humanas siguen null, recuperación not-tested y efectos not-inspected en ambas valoraciones; no se convierten en éxitos/cero por haber validado otros metadatos. El primer par usó modelos distintos y permanece no comparable, sin reescribirlo.
-
-Conclusión limitada: este DAG costó y tardó más, con un punto más de valoración humana; no demuestra ahorro, superioridad general ni justifica activar auto/routing de modelos globalmente. No se lanzaron agentes nuevos para contrastar estos datos. Pendiente suite representativa, mediciones faltantes y reinicio final.
-
-## Validación real de categorías y preferencias
-
-Runs `run-1793983737797-452e7062-20a8-4616-bece-2425fa9c1f03` y `run-1793983913711-93b3fbbb-ce0a-42a6-beae-1959d133864c`: ambos completed/not_requested, tres agentes por run. Asignaciones aprobadas y efectivas: Baja → openai-codex/gpt-6-luna/off; Media → gpt-6-luna/medium; Alta → gpt-6.1-sol/medium. Confirma necesidad/effort independientes y modelos por tarea. Las tres preferencias privadas del proyecto coinciden y se recuperan las asignaciones exactas desde otro proceso sin relanzar.
-
-Contraste independiente: 7 artefactos por run y sellos identidad/manifiesto/journal íntegros, SHA de manifiestos anclados a las respuestas workflow_run: `af9cdb7b60b75577bf10363483cfe690ded7517d3624f68bd04483d66211d7f1` y `1897cc62cade50b4a17babcc36c94555d15cf515a029b9439314ff58dea4e374`. Uso coherente: 7223 tokens / 0.00421554 USD y 7202 / 0.00394752 USD, reportados, no factura. Ambas respuestas obtienen counts 2/5 y suma 7. Original/índice/HEAD intactos y Git limpio.
-
-Diferencia respecto al protocolo previsto: la segunda propuesta también se aprobó y ejecutó; no se canceló. Consta una sesión con dos llamadas workflow_run y seis agentes, no una ejecución y una propuesta cancelada. La cancelación sin lanzamiento sigue cubierta por tests, no por este ensayo real. Los manifiestos no demuestran qué opción estaba resaltada en el selector; la propuesta recordada tras reload se comprueba en la prueba TUI nativa y los archivos privados muestran la preferencia persistida. No se requieren más llamadas reales para fingir ese caso ya ejecutado.
-
-## Próximo paso
-
-Escritor básico con modelo real validado en un repositorio desechable: el parche publicado solo sustituye `Antes de la prueba.` por `Después de la prueba.` en `message.txt`, conservando el salto de línea. Comprobación independiente: original con hash `280b4be9e97c17afe5ed003d3bb7e19280fe7e1f`, HEAD `28fd451`, Git limpio y solo el worktree original registrado; no se integró el parche. Agotamiento real de presupuestos también validado: umbral de 1 token → parada con 1182 tokens observados; umbral de 0.000001 USD → parada con 0.001209 USD reportados y 1189 tokens observados. En ambos casos se reservó/lanzó un único agente, el segundo no arrancó y no quedaron procesos delegados activos. La segunda prueba usó una rama independiente en espera, confirmando parada global. La telemetría quedó incompleta (`usageComplete: false`): son cifras observadas, no una factura ni máximos garantizados. Límite real de 1 byte por resultado validado: `budget_exceeded`, un agente lanzado, `retainedBytes: 0` y segundo nodo independiente sin lanzar. Se recibieron estadísticas finales de esa llamada; el límite de resultado no evita pagar su generación. No quedaron procesos delegados activos. Queda contrastar facturación. La fase 4 también está validada con modelos reales (sección anterior). La fase 5 está implementada y probada con cortes de proceso, TUI y modelos reales con recuperación posterior (detalle arriba). El supervisor lector/escritor con aprobación remota también está validado conjuntamente con modelos reales (sección anterior). La fase 7 con revisión de DAG en primer y segundo plano también pasó su validación conjunta con modelos reales para el alcance documentado. Fase 8 también validada con modelos reales: dos escritores, checks individuales/combinados, revisor y publicación humana aceptada ligados a evidencia íntegra, sin cambiar el original. Fase 9 implementada como auto opt-in, benchmark pareado y plantillas sujetas a nueva aprobación; microbenchmark real comparable completado, pero faltan casos representativos y mediciones humanas de correcciones/recuperación/efectos antes de concluir ventajas o habilitar routing de modelos. Reinicio del equipo reservado para el final del proyecto. La activación global/por defecto del auto, routing autónomo de modelos, integración automática en tu rama, escritores paralelos y archivos compartidos siguen fuera de esta entrega.
+Pi 1.5's `RpcClient` was inspected: its event wait is not rejected when the process dies after accepting the prompt, and `promptAndWait()` accumulates every event. This extension needs immediate exit detection, bounded memory and listener/deadline cleanup, so it implements only the single-task exchange, not a general RPC client. Re-evaluate the native client when it offers those guarantees.

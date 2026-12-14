@@ -2,8 +2,9 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Type } from 'typebox';
-import { getAgentDir, defineTool, truncateHead, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { truncateToWidth } from '@earendil-works/pi-tui';
+import { getAgentDir, defineTool, truncateHead, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { Container, truncateToWidth } from '@earendil-works/pi-tui';
+import { confirmPublication, showWorkflowText, workflowDecision } from './dialog.ts';
 import { runAgent, type AgentResult } from './agent.ts';
 import { createDashboard, runLine, safeText, type RunRecord } from './dashboard.ts';
 import { WorkflowInputSchema, parsePlan, nodeModel, type WorkflowPlan } from './plan.ts';
@@ -26,6 +27,8 @@ import { emptyAssessment, parseAssessment, assessRun, benchmarkReport, reusableP
 import { campaignCommand } from './campaign.ts';
 
 type Group = { routing?: Routing; executionStartedAt?: number; executionFinishedAt?: number; finishedAt?: number; planVersion?: number; planHash?: string; history?: RunHistory; done?: Promise<void>; id: string; controller: AbortController; signal: AbortSignal; cwd: string; epoch: number; records: RunRecord[]; budget?: RunBudget; evidence?: EvidenceStore; evidenceInfo?: { directory: string; manifestPath: string; manifestSha256?: string }; verification?: Verification; runner?: CheckRunner; executionState?: string; state?: string; patch?: Record<string, unknown>; error?: string };
+const dashboardRendering = { renderShell: 'self' as const, renderCall: () => new Container(), renderResult: () => new Container() };
+const workflowTools = new Set(['workflow_agent', 'workflow_run', 'workflow_result', 'workflow_auto']);
 const emptyUsage: UsageSnapshot = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, final: true };
 const nativeUsage = (usage: UsageSnapshot) => ({
   input: usage.tokens.input, output: usage.tokens.output, cacheRead: usage.tokens.cacheRead, cacheWrite: usage.tokens.cacheWrite,
@@ -45,6 +48,12 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
   let active: Group | undefined;
   const children = new Set<Promise<unknown>>();
   let runs: RunRecord[] = [];
+  let notices: string[] = [];
+  const notice = (message: string) => {
+    const text = safeText(message).slice(0, 8000);
+    notices = [...notices.filter(item => item !== text).slice(-49), text];
+    paint();
+  };
   const trimView = () => {
     const retained = new Set([...new Set(runs.map(record => record.workflowId ?? record.id))].slice(-50));
     if (active?.records.length && !retained.has(active.id)) { retained.delete(retained.values().next().value!); retained.add(active.id); }
@@ -59,7 +68,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     runs.push(...records.map(record => ({ ...record, id: `${alias}/${record.attemptId ?? record.nodeId}`, workflowId: alias })));
     trimView();
     paint();
-  }, host?.workerFile);
+  }, host?.workerFile, notice);
   let context: ExtensionContext | undefined;
   let owner: string | undefined;
   let epoch = 0;
@@ -83,6 +92,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     closePanel = undefined;
     panelOpen = false;
     runs = [];
+    notices = [];
     remoteAliases.clear();
     context = undefined;
     owner = undefined;
@@ -111,20 +121,20 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
         runs.push(...records.map(record => ({ ...record, id: `${alias}/${record.attemptId ?? record.nodeId}`, workflowId: alias })));
       }
       trimView();
-      if (ctx.hasUI) for (const warning of saved.warnings) ctx.ui.notify(safeText(warning), 'warning');
+      if (ctx.mode === 'tui' && ctx.hasUI) for (const warning of saved.warnings) notice(warning);
       paint();
-    } catch (error) { if (captured === epoch && ctx.hasUI) ctx.ui.notify(safeText(`Workflow history unavailable: ${String(error)}`), 'warning'); }
+    } catch (error) { if (captured === epoch && ctx.mode === 'tui' && ctx.hasUI) notice(`Workflow history unavailable: ${String(error)}`); }
   };
   const paint = () => {
     host?.onRecords?.(runs);
     if (!context?.hasUI || context.mode !== 'tui') return;
     const run = active?.records.find(item => !['pending', 'blocked', 'validating', 'awaiting_review'].includes(item.status) && item.finishedAt === undefined) ?? active?.records.find(item => item.finishedAt === undefined) ?? runs.find(item => item.finishedAt === undefined && item.status !== 'pending') ?? runs.find(item => item.finishedAt === undefined) ?? runs.at(-1);
-    if (!run) { clearWidget(); return; }
+    if (!run && !notices.length) { clearWidget(); return; }
     try {
       context.ui.setWidget(widget, (_tui, theme) => ({
         render: width => [
-          theme.fg(run.verification?.status === 'failed' ? 'error' : 'accent', truncateToWidth((run.verification ? `[verificación: ${run.verification.status}] ` : '') + runLine(run), Math.max(1, width))),
-          theme.fg('dim', truncateToWidth(safeText(`${run.provider}/${run.model} · ${run.effort ?? 'off'} · ${run.activity}`).replace(/\s+/g, ' ') + ' · /workflow · Ctrl+Alt+W', Math.max(1, width))),
+          ...(run ? [theme.fg(run.verification?.status === 'failed' ? 'error' : 'accent', truncateToWidth((run.verification ? `[verificación: ${run.verification.status}] ` : '') + runLine(run), Math.max(1, width)))] : []),
+          theme.fg('dim', truncateToWidth((run ? safeText(`${run.provider}/${run.model} · ${run.effort ?? 'off'} · ${run.activity}`).replace(/\s+/g, ' ') + ' · ' : '') + `/workflow · ${notices.length} avisos`, Math.max(1, width))),
         ],
         invalidate() {},
       }));
@@ -145,7 +155,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
         return createDashboard(() => epoch === captured ? runs : [], id => {
           if (epoch === captured && active?.records.some(item => item.id === id)) cancel('Delegation cancelled from workflow dashboard.');
           else if (epoch === captured) { const supervisor = runs.find(record => record.id === id)?.supervisorId; if (supervisor) void background?.cancelSelected(supervisor); }
-        }, tui, theme, kb, done);
+        }, tui, theme, kb, done, () => epoch === captured ? notices : []);
       }, { overlay: true, overlayOptions: { width: '95%', maxHeight: '95%' } });
     } finally {
       if (epoch === captured) { closePanel = undefined; panelOpen = false; }
@@ -319,7 +329,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     }
   };
 
-  pi.registerCommand('workflow', { description: 'Dashboard/history; campaign new N|list|status|open|link|close|finish|stop (forms accept --from FILE); background list|inspect|reconnect|cancel|review|revise; auto on|off|status; assess run-ID; benchmark case-ID; reuse run-ID', handler: async (args, ctx) => {
+  const workflowCommand = async (args: string, ctx: ExtensionCommandContext) => {
     const [action, id, extra] = args.trim().split(/\s+/);
     if (action === 'campaign') {
       if (ctx.mode !== 'tui' || !ctx.hasUI || host?.approved) throw new Error('Campaign commands require the owner Pi TUI.');
@@ -337,7 +347,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
         if (extra || !['on','off','status',undefined].includes(id)) throw new Error('Usage: /workflow auto on|off|status');
         if (id === 'on' && !await ctx.ui.confirm('¿Activar routing automático SOLO en esta sesión/proyecto?', 'Independiente del esfuerzo. El host propone agente único o DAG por áreas; NO autoriza modelo/límites/escritura/publicación, no amplía presupuestos ni reintenta. Se desactiva al recargar/cambiar sesión/proyecto.')) return;
         if (id === 'on' || id === 'off') { autoEnabled = id === 'on'; pi.appendEntry?.('workflow-auto-toggle', { enabled: autoEnabled, session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, at: Date.now() }); }
-        ctx.ui.notify(`Workflow auto: ${autoEnabled ? 'ON' : 'OFF'} · esfuerzo sin cambios · aprobaciones intactas`, 'info'); return;
+        await showWorkflowText(ctx, 'Workflow auto', `Workflow auto: ${autoEnabled ? 'ON' : 'OFF'} · esfuerzo sin cambios · aprobaciones intactas`); return;
       }
       if (!id || extra) throw new Error('Usage: /workflow assess|reuse run-ID, or /workflow benchmark case-ID');
       if (action === 'assess') {
@@ -347,23 +357,41 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
         const assessment = parseAssessment(JSON.parse(edited));
         if (!await ctx.ui.confirm('¿Guardar esta valoración humana ligada al manifiesto? (una por run)', safeText(`${id}\n${JSON.stringify(assessment, null, 2)}\nNo ejecuta modelos ni modifica evidencia original. No sustituye auditoría ni tests.`))) return;
         if (captured !== epoch) throw new Error('Session/project changed; assessment not saved.');
-        await assessRun(historyRoot, ctx.cwd, id, assessment, ctx.sessionManager.getSessionId()); ctx.ui.notify('Valoración humana guardada; no se ha importado uso.', 'info'); return;
+        await assessRun(historyRoot, ctx.cwd, id, assessment, ctx.sessionManager.getSessionId()); await showWorkflowText(ctx, 'Valoración', 'Valoración humana guardada; no se ha importado uso.'); return;
       }
       if (action === 'benchmark') {
         const result = await benchmarkReport(historyRoot, ctx.cwd, id);
-        await ctx.ui.editor('Comparación guardada · cambios en esta vista se descartan · no ejecuta modelos', JSON.stringify(result, null, 2)); return;
+        await showWorkflowText(ctx, `Comparación guardada · comparable: ${result.pair.comparable ? 'sí' : 'no'}`, JSON.stringify(result, null, 2)); return;
       }
       const input = await reusablePlan(historyRoot, ctx.cwd, id);
       ctx.ui.setEditorText(`Propón con workflow_run esta plantilla de un run verificado. NO hereda autorización ni garantiza corrección en esta tarea; requiere aprobación nueva de modelo/esfuerzo/scope/checks/límites y publicación. No reejecutar automáticamente.\n${JSON.stringify(input, null, 2)}`);
-      ctx.ui.notify('Plantilla fijada por checks ID en el editor, NO enviada ni ejecutada. Revisa la tarea antes de Enter. Sin escritura de memoria/skills.', 'info'); return;
+      await showWorkflowText(ctx, 'Plantilla no ejecutada', 'Plantilla fijada por checks ID en el editor. Revisa la tarea antes de Enter.'); return;
     }
     if (['list', 'inspect', 'reconnect', 'cancel', 'review', 'revise'].includes(action!)) { attach(ctx); await background?.command(action!, id, ctx); return; }
     if (args.trim() === 'history') { attach(ctx); await restore(ctx); await background?.bind(ctx); }
     await showDashboard(ctx);
+  };
+  pi.registerCommand('workflow', { description: 'Dashboard/history; campaign new N|list|status|open|link|close|finish|stop (forms accept --from FILE); background list|inspect|reconnect|cancel|review|revise; auto on|off|status; assess run-ID; benchmark case-ID; reuse run-ID', handler: async (args, ctx) => {
+    if (ctx.mode !== 'tui' || !ctx.hasUI || host?.approved) return workflowCommand(args, ctx);
+    attach(ctx);
+    const captured = epoch;
+    try { await workflowCommand(args, ctx); }
+    catch (error) {
+      if (captured !== epoch) return;
+      const message = error instanceof Error ? error.message : String(error);
+      notice(message);
+      await showWorkflowText(ctx, 'Error de workflow', message);
+    }
   } });
   pi.on('before_agent_start', (_event, ctx) => {
     attach(ctx);
     return { message: { customType: 'workflow-auto-policy', display: false, content: autoEnabled ? 'Workflow auto ON for this session/project only. When delegation is useful use workflow_auto: supply explicit areas for independent exploration or a scoped plan for changes. Trivial tasks need no delegation. Never infer approval, raise limits or retry failed/uncertain work. Effort is independent of reasoning category; models/efforts per category remain human-selected with project preferences as suggestions only.' : 'Workflow auto OFF. workflow_auto is disabled until the human enables /workflow auto on. Existing workflow_agent/workflow_run remain explicit tools.' } };
+  });
+  pi.on('tool_result', (event, ctx) => {
+    if (ctx.mode !== 'tui' || !ctx.hasUI || !event.isError || !workflowTools.has(event.toolName)) return;
+    attach(ctx);
+    const message = event.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
+    notice(`${event.toolName}: ${message || 'Workflow error; inspect the run.'}`);
   });
   pi.registerShortcut('ctrl+alt+w', { description: 'Open workflow dashboard', handler: showDashboard });
   pi.on('session_start', async (_event, ctx) => { reset(); await Promise.allSettled([...detaches]); attach(ctx); await restore(ctx); await background?.bind(ctx); });
@@ -375,6 +403,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     await Promise.allSettled([...children, ...detaches, ...(finished ? [finished] : [])]);
   });
   pi.registerTool({
+    ...dashboardRendering,
     name: 'workflow_agent', label: 'Delegate exploration',
     description: 'Delegate one exploration task to a separate Pi process with read, read_chunk, grep, find and ls only. No shell/writes, discovered extensions, skills or MCP; only the trusted read_chunk helper is loaded to paginate long UTF-8 lines. Uses this session’s provider/model and effort off. Fixed host limits: 1 agent, task deadline, 200k observed tokens and 256 KiB final text (larger results fail). One delegation at a time; not a background workflow. Dashboard: /workflow or Ctrl+Alt+W. Output limited to 2000 lines/50 KB, with larger text saved to a temporary file. Read access is not confined to the working directory. For an approved multi-node plan use workflow_run.',
     promptSnippet: 'Delegate a focused exploration task to an independent read-only agent',
@@ -402,12 +431,14 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     },
   });
   pi.registerTool({
+    ...dashboardRendering,
     name: 'workflow_result', label: 'Inspect background result',
     description: 'Read a background workflow result in this project without launching/replaying anything. While running, use /workflow for live progress, not repeated model polling. Known usage is claimed at most once in the original owner session; foreign sessions inspect stored usage only. A crash during usage delivery may leave native accounting uncertain; the stored budget remains authoritative observational evidence, not billing.',
     executionMode: 'sequential', parameters: Type.Object({ id: Type.String({ pattern: '^job-[a-f0-9-]{36}$' }) }, { additionalProperties: false }),
     async execute(_id, params, signal, _update, ctx) { signal?.throwIfAborted(); if (!background) throw new Error('Background result client is unavailable in the worker.'); const result = await background.result(ctx, params.id); signal?.throwIfAborted(); return result; },
   });
   const graphTool = defineTool({
+    ...dashboardRendering,
     name: 'workflow_run', label: 'Propose bounded workflow',
     description: 'Propose a bounded DAG (1–16 nodes, up to 4 readers and 4 exclusive writers, disjoint areas with 8 exact paths TOTAL) for user approval in Pi TUI. Classify EVERY task with reasoning:{level:low|medium|high,reason} based on actual reasoning need, not merely role. The proposed DAG/classification is accepted as-is and written to a private Markdown file outside the repo; no JSON editor or on-screen DAG summary. The human selects provider/model and compatible effort for each present category, then explicitly authorizes the documented scope/checks/limits. Project preferences are suggestions only; final approved profiles resolve each node and remain immutable during execution/revisions. Agents have read-only tools; host applies exact writePaths in a separate clean Git worktree PER writer from the approved base, then integrates sequentially in an isolated combined worktree, NEVER the original branch. Each writer and the COMBINED result run the approved checks; conflicts or combined failures block publication. One independent reviewer must directly depend on EVERY writer and review exact combined evidence. Writers remain exclusive, not parallel. Output contracts validate JSON before consumers. Dependencies are never prefix-truncated: small inputs are inlined whole, large inputs carry versioned SHA-256 artifact refs with mandatory complete read_chunk delivery; missing/partial/failed reads block completion. Task-message hashes and input-delivery manifests are retained. Review also requires complete delivery of snapshot/diff/checks/logs/integration; copied refs alone cannot verify. Optional maxRevisions:1–3 and mode:plan generate read-only DAG patches: separate exact TUI approval, append-only plan hashes/attempts, transitive invalidation, unchanged cumulative limits/roles/paths; attempted writer/reviewer/planner replay is blocked. Background DAG changes require /workflow revise with one-use version/hash/owner-bound HUMAN approval, distinct from /workflow review for patch publication. Reconnect never approves a DAG or resets its budget/deadline. Optional checks run ONLY as approved argv in a preinstalled, ID-pinned image on local Linux Docker: offline, nonroot, read-only snapshot, no host credentials, CPU/memory/pids limits. No image pull or unsafe host fallback. A separate mode:review node must reference exact host evidence; missing/failed tests or invalid review cannot mark a change verified. Writers without proof return unverified even if a manual patch is saved. Private durable per-project runs retain SHA-256 artifacts, approved configuration, checkpoints and bounded events (not reasoning); /workflow history restores confirmed results without model calls or billing replay. Interrupted writers are uncertain; changed supported Git snapshots/runtime invalidate freshness, other inputs may be unknown. After model/effort selection the human chooses optional token/cost budget limits (default No); Yes opens suggested numeric limits for editing. Technical agent/time/result limits always remain enforced. spendingLimits:false disables only token/cost stops, never usage accounting. Enabled token/cost thresholds are observational, NOT billing caps. Patch publication needs separate confirmation. Dashboard /workflow. Optional background:{onExit:continue|cancel} runs approved DAGs in an independent supervisor, authenticated project/session control, no PID-based cancellation or automatic restart. Background writers use pinned Docker checks, independent review and a one-use evidence-bound HUMAN patch decision via /workflow review; reconnect never approves. No automatic integration. Final background usage is retrieved with workflow_result, at most once in the owner session. No headless approval bypass, auto integration or automatic resume/replay. Optional benchmark:{caseId,objective} tags only this run for matched comparisons and human assessment; never launches another arm or claims quality automatically. automation metadata explains proposals, never grants authorization.',
     promptSnippet: 'Propose an approved DAG, scoped writers with isolated sequential integration, checks/review and hash-bound evidence',
@@ -431,7 +462,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
           const plan = parsePlan(host.approved);
           if (!plan.background || (plan.nodes.some(node => node.mode === 'write') && (!host.repository || !host.publication)) || (plan.checks?.length && !host.runner)) throw new Error('Private supervisor approval lacks repository/checks/publication capability.');
           checkModel(plan, ctx); approved = { plan, repository: host.repository, runner: host.runner, document: host.document };
-        } else approved = await approvePlan(params, ctx, group.signal, historyRoot);
+        } else approved = await approvePlan(params, ctx, group.signal, historyRoot, notice);
         group.runner = approved?.runner;
         group.signal.throwIfAborted();
         if (!approved) return { content: [{ type: 'text', text: 'Workflow proposal cancelled; no nodes launched.' }], details: { state: 'cancelled', workflowId: group.id, nodes: [] } };
@@ -642,7 +673,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
               const planner = byId.get(plannerId)!;
               planner.status = 'awaiting_review'; planner.finishedAt = undefined; planner.activity = `Esperando aprobación de plan v${revision.version}`;
               closePanel?.(); if (epoch === group.epoch) paint();
-              const accepted = host?.revision ? await host.revision({ kind: 'revision', runId: group.history!.identity.id, revision, artifactPath: artifact.path, artifactRef: artifact.ref }, group.signal) : await ctx.ui.confirm(`¿Aprobar plan v${revision.version} y sus nuevas etapas/correcciones?`, safeText(`Hash padre: ${revision.parentHash}\nHash propuesto: ${revision.hash}\nCambios: ${revision.changed.join(', ')}\nInvalidación transitiva: ${revision.invalidated.join(', ')}\nResultados conservados: ${revision.retained.join(', ')}\nAgentes restantes: ${revision.remainingAgents}\nEl presupuesto, deadline global, modelo, checks y alcance no se reinician ni amplían. Invalidar no devuelve gasto.\n\n${JSON.stringify(revision.plan, null, 2)}`), { signal: group.signal, timeout: 120000 });
+              const accepted = host?.revision ? await host.revision({ kind: 'revision', runId: group.history!.identity.id, revision, artifactPath: artifact.path, artifactRef: artifact.ref }, group.signal) : await workflowDecision(ctx, { title: `Aprobar plan v${revision.version}`, summary: [`Cambios: ${revision.changed.length} · agentes restantes: ${revision.remainingAgents}`, 'No amplía alcance ni reinicia límites.'], yes: 'Sí · aprobar', no: 'No aprobar', detailLabel: 'Ver plan', detail: `Hash padre: ${revision.parentHash}\nHash propuesto: ${revision.hash}\nCambios: ${revision.changed.join(', ')}\nInvalidación transitiva: ${revision.invalidated.join(', ')}\nResultados conservados: ${revision.retained.join(', ')}\n\n${JSON.stringify(revision.plan, null, 2)}` }, group.signal);
               if (accepted) { group.budget!.check(); await group.evidence!.verify(); group.signal.throwIfAborted(); }
               planner.status = 'completed'; planner.finishedAt = Date.now(); planner.activity = accepted ? 'Propuesta aprobada; validando admisión' : 'Propuesta rechazada; no se admiten etapas nuevas';
               return accepted;
@@ -679,7 +710,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
               const proofFile = await group.evidence!.save('publication-evidence', 'publication-evidence', JSON.stringify({ snapshotHash: proof.snapshotHash, diffSha256: proof.patchSha256, root: repository!.root, base: repository!.base, paths: allPaths, verification: group.verification, artifacts: group.evidence!.catalog() }), 'json');
               const proposal: PublicationProposal = { runId: group.history!.identity.id, diffPath: group.evidence!.catalog().find(artifact => artifact.id === 'diff')!.path, diffSha256: digest(bytes), diffBytes: bytes.length, snapshotHash: proof.snapshotHash, root: repository!.root, base: repository!.base, paths: allPaths, evidenceRef: proofFile.ref, evidencePath: proofFile.path, verification: structuredClone(group.verification!) };
               await checkpoint(group, 'publication-offer');
-              accepted = host?.publication ? await host.publication(proposal, group.signal) : await ctx.ui.confirm(`¿Guardar este parche validado en alcance (${group.verification!.status === 'passed' ? 'comprobaciones declaradas aprobadas' : 'SIN VERIFICACIÓN FUNCIONAL'}) para integración MANUAL?`, safeText(`Verificación: ${JSON.stringify(group.verification)}\nEvidencia: ${group.evidence!.manifestPath}\nBase: ${repository!.root} @ ${repository!.base}\nAlcance combinado: ${JSON.stringify(allPaths)}\n\n${bytes.toString('utf8')}`), { signal: group.signal, timeout: 120_000 });
+              accepted = host?.publication ? await host.publication(proposal, group.signal) : await confirmPublication(ctx, proposal, bytes, group.signal);
             }
             if (accepted) {
               group.signal.throwIfAborted();
@@ -759,6 +790,7 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
   });
   pi.registerTool(graphTool);
   pi.registerTool({
+    ...dashboardRendering,
     name: 'workflow_auto', label: 'Auto route with explicit approval',
     description: 'Opt-in session-only router, disabled by default: human /workflow auto on. No planner call: one read-only agent for a task/one explicit area; 2–4 areas become independent readers plus synthesis. Changes require an explicit scoped plan. ALWAYS uses the existing workflow TUI approval, budgets, evidence, scheduler and manual publication. Never grants permissions, raises effort/limits, retries or selects another model on its own. Human-reviewed reasoning categories choose approved model/effort profiles, with remembered project suggestions but fresh confirmation. Optional benchmarkCase plus baseline:true runs ONE newly approved baseline, not both arms; same task/areas/explicit limits are needed for comparison. Human quality/corrections/recovery/effects via /workflow assess; comparison via /workflow benchmark. Existing agents have no OS read sandbox.',
     promptSnippet: 'When human-enabled, route a task to one approved agent or a bounded workflow',

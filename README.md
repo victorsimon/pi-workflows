@@ -381,12 +381,16 @@ Autonomous per-provider/model/node routing and global activation remain postpone
 | **Layout** | State summary, fixed headers, aligned columns for node, state (text + color), time, tokens and USD cost. Model/effort and activity in a separate area. Narrow terminals drop columns; details keep everything |
 | **Widget** | Appears automatically with state, time, known usage and activity — never the task prompt. Distinguishes verification from execution |
 | **Rows** | Single delegation: `w1/n1`; DAGs: `w2/code`, `w2/tests`, `w2/summary`. Details: title, dependencies, requested/effective effort, result/error, provider/model, input/output/cache tokens, Pi-reported cost. A breakdown — **do not add it to the session total again** |
-| **Keys** | **↑/↓** select, **Enter** opens result/error and full-file path; in details ↑/↓ and PageUp/PageDown scroll, Enter/Esc go back. Pi's selection keybindings are respected |
+| **Keys** | **↑/↓** select, **Enter** opens result/error and full-file path, **a** opens session notices from the node list. In details ↑/↓ and PageUp/PageDown scroll, and Esc goes back. Pi's selection keybindings are respected |
 | **Cancel** | **Esc on the list closes without cancelling.** **c + Enter cancels the whole workflow** of the selected node: nothing new starts, active nodes show "cancelling" until their processes close |
 | **Usage** | `—` means unknown, not free. Streaming events replace per message, not added as turns. Provisional usage is **partial**; complete stats show **final Pi**, not a billing-checked amount. Timeouts/errors/cancels keep known partial usage and may have consumed more |
 | **History** | Up to 50 workflows (16 nodes each); persisted DAGs of the same project are restored on start/reload. Projects are isolated; session/branch changes close the panel and rebuild the view. Light delegations are session-only |
 
-Opening, closing or refreshing the UI never calls models; refresh is every half second when needed. In RPC/print mode, single delegation works; DAGs and the dashboard need the TUI.
+In the TUI, open the dashboard for progress, results, errors and notices. Workflow tools keep their structured output for the model but do not print their call or result blocks in the chat. Command details and decisions use dialogs; background events do not open dialogs on their own. In RPC/print mode, single delegation and tool responses are unchanged; DAGs and the dashboard need the TUI.
+
+Foreground and background patch publication show a short summary. **Ver diff** opens the full scrollable diff and evidence details; **Esc** returns to the summary and resets the selection to **No guardar**. Pressing Enter without moving the selection declines. Only selecting **Sí · guardar** saves the reviewed patch for manual integration. The confirmation deadline is not reset when viewing the diff. If the terminal is too small to show the options, enlarge it or cancel.
+
+Opening, closing or refreshing the UI never calls models; refresh is every half second when needed.
 
 ## Security limits
 

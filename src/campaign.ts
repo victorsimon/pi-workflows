@@ -10,6 +10,7 @@ import { runtime } from './history.ts';
 import { savedRun } from './benchmark.ts';
 import { privateBytes, privateDirectory, syncDirectory } from './storage.ts';
 import { inspectRepository, validateWritePaths, repositoryBranch, campaignCommitEvidence } from './workspace.ts';
+import { showWorkflowText, workflowDecision } from './dialog.ts';
 
 const ID = /^campaign-\d{13}-[a-f0-9-]{36}$/;
 const MAX_FORM_BYTES = 256 * 1024;
@@ -298,7 +299,7 @@ export async function campaignCommand(root: string, args: string, ctx: Extension
       try { const { state } = await Campaign.load(root, ctx.cwd, id); summaries.push(`${id}: ${state.status}; ${state.closed}/${state.authorization.maxIterations} closed`); }
       catch { summaries.push(`${id}: unreadable (busy or corrupt); wait for recording to finish, then inspect manually; no replay`); }
     }
-    await ctx.ui.editor('Assisted campaigns · read-only', boundary + '\n' + summaries.join('\n')); return;
+    await showWorkflowText(ctx, 'Assisted campaigns · read-only', boundary + '\n' + summaries.join('\n')); return;
   }
   if (action === 'new') {
     if (!id || runId || !/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error('Usage: /workflow campaign new N');
@@ -310,14 +311,14 @@ export async function campaignCommand(root: string, args: string, ctx: Extension
     const deadline = new Date(spec.deadline);
     const summary = [`Project: ${JSON.stringify(ctx.cwd)}`, `Target: ${spec.forgeRepository} / ${spec.targetBranch}`, `Intent: ${display(spec.intent)}`, `Allowed paths: ${spec.allowedPaths.join(', ')}`, `Acceptance paths: ${spec.acceptancePaths.join(', ') || 'none'}`, `Required checks: ${spec.requiredChecks.map(display).join(', ')}`, `Deadline: ${Number.isNaN(deadline.getTime()) ? spec.deadline : deadline.toISOString()}`].join('\n');
     if (!current()) throw new Error('Session/project changed; campaign not saved.');
-    if (!await ctx.ui.confirm(`Create assisted campaign for up to ${id} iterations?`, `${summary}\n\n${boundary}`, { timeout: 120000 })) return;
+    if (!await workflowDecision(ctx, { title: `Create campaign · up to ${id} iterations`, summary: [`Target: ${spec.forgeRepository} / ${spec.targetBranch}`, `Paths: ${spec.allowedPaths.length} · checks: ${spec.requiredChecks.length}`], detail: `${summary}\n\n${boundary}`, yes: 'Yes · create', no: 'Do not create' })) return;
     if (!current()) throw new Error('Session/project changed; campaign not saved.');
     const created = await Campaign.create(root, ctx.cwd, ctx.sessionManager.getSessionId(), Number(id), spec);
-    ctx.ui.notify(`Assisted campaign ${created.state.authorization.id}: active; 0/${id}. Use open, then ordinary workflow_run approvals.`, 'info'); return;
+    if (current()) await showWorkflowText(ctx, 'Campaign created', `${created.state.authorization.id}\n0/${id} closed. Use open, then ordinary workflow_run approvals.`); return;
   }
   if (!id || action !== 'link' && runId || action === 'link' && !runId) throw new Error('Usage: /workflow campaign status|open|close|finish|stop ID, or link ID run-ID');
   const campaign = await Campaign.load(root, ctx.cwd, id);
-  if (action === 'status') { await ctx.ui.editor('Assisted campaign status · read-only, no resume', boundary + '\n' + JSON.stringify(campaign.state, null, 2)); return; }
+  if (action === 'status') { await showWorkflowText(ctx, 'Assisted campaign status · read-only', boundary + '\n' + JSON.stringify(campaign.state, null, 2)); return; }
   if (!mutation) throw new Error('Unknown campaign command.');
   const blankChecks = campaign.state.authorization.spec.requiredChecks.map(id => ({ id, passed: false, result: 'Record the actual result; passed must explicitly be true.' }));
   const templates = {
@@ -331,8 +332,8 @@ export async function campaignCommand(root: string, args: string, ctx: Extension
   if (edited === undefined) return;
   const event = await campaign.prepare(mutation, formJSON(edited), runId);
   if (!current()) throw new Error('Session/project changed; attestation not saved.');
-  if (!await ctx.ui.confirm(`Record assisted campaign ${action}?`, `${id}\n${eventSummary(event)}\n\n${boundary}`, { timeout: 120000 })) return;
+  if (!await workflowDecision(ctx, { title: `Record campaign ${action}`, summary: [`Iteration ${campaign.state.closed + 1}/${campaign.state.authorization.maxIterations}`, 'Human attestation · not forge-verified'], detail: `${id}\n${eventSummary(event)}\n\n${boundary}`, yes: 'Yes · record', no: 'Do not record' })) return;
   if (!current()) throw new Error('Session/project changed; attestation not saved.');
   const saved = await campaign.append(event, ctx.sessionManager.getSessionId(), current);
-  ctx.ui.notify(`Assisted campaign ${id}: ${saved.state.status}; closed ${saved.state.closed}/${saved.state.authorization.maxIterations}. ${saved.state.current ? saved.state.current.proof ? 'Awaiting manual PR/merge/CI and close.' : 'Awaiting an ordinary approved workflow and link.' : 'No iteration launched; use open or finish.'}`, 'info');
+  if (current()) await showWorkflowText(ctx, 'Campaign updated', `${id}: ${saved.state.status}; closed ${saved.state.closed}/${saved.state.authorization.maxIterations}. ${saved.state.current ? saved.state.current.proof ? 'Awaiting manual PR/merge/CI and close.' : 'Awaiting an ordinary approved workflow and link.' : 'No iteration launched.'}`);
 }

@@ -10,6 +10,7 @@ import { EvidenceStore, digest } from '../src/evidence.ts';
 import { inspectRepository, campaignCommitEvidence, WriteWorkspace } from '../src/workspace.ts';
 import { parsePlan } from '../src/plan.ts';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { mockDialog } from './fixtures/dialog.ts';
 
 async function fixture(t: TestContext, n = 1) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'pi-campaign-')), cwd = join(dir, 'repo'), root = join(dir, 'history');
@@ -250,7 +251,7 @@ test('file-backed commands open, link and close only after explicit human confir
   const form='../form with spaces.json', file=join(f.cwd,form);
   const write=(value:unknown)=>fs.writeFile(file,JSON.stringify(value));
   const notices:string[]=[], summaries:string[]=[];let confirmed=true;
-  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),confirm:async (_title:string, summary:string)=>{summaries.push(summary);return confirmed;},notify:(s:string)=>notices.push(s)}} as unknown as ExtensionContext;
+  const ctx={cwd:f.cwd,mode:'tui',hasUI:true,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),custom:mockDialog((_title, detail)=>{summaries.push(detail);return confirmed;},(_title, body)=>notices.push(body))}} as unknown as ExtensionContext;
   await write({topic:'One topic',purpose:'Exercise the real command wrapper.',files:['file.txt'],entryChecks:f.results});
   await campaignCommand(f.root,`open ${id} --from ${form}`,ctx,()=>true);
   assert.match(summaries.at(-1)!,/Topic: One topic[\s\S]*Entry checks:[\s\S]*tests: passed/);
@@ -272,11 +273,11 @@ test('new form import rejects invalid input and saves only the reviewed bytes af
   const f=await fixture(t), form='../campaign.json', file=join(f.cwd,form);
   const project=await Campaign.project(f.root,f.cwd),before=await fs.readdir(project);
   let confirmed=false, dialogs=0;
-  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),confirm:async (_title:string, summary:string)=>{
-    dialogs++;assert.match(summary,/Target: owner\/repo \/ main/);assert.match(summary,/Allowed paths: file.txt, cleanup.txt/);
+  const ctx={cwd:f.cwd,mode:'tui',hasUI:true,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),custom:mockDialog(async (_title, detail, summary)=>{
+    dialogs++;assert.match(summary,/Target: owner\/repo \/ main/);assert.match(detail,/Allowed paths: file.txt, cleanup.txt/);
     if (confirmed) await fs.writeFile(file,JSON.stringify({...f.spec,intent:'Not reviewed'}));
     return confirmed;
-  },notify:()=>{}}} as unknown as ExtensionContext;
+  })}} as unknown as ExtensionContext;
   const command=(args:string)=>campaignCommand(f.root,args,ctx,()=>true);
   await assert.rejects(()=>command('new 1 --from'),/requires a file path/);
   await assert.rejects(()=>command('list --from ../campaign.json'),/requires a file path and a campaign mutation command/);
@@ -299,8 +300,8 @@ test('new form import rejects invalid input and saves only the reviewed bytes af
 });
 
 test('TUI cancellation and session change save nothing; status is explicitly assisted with human-attested remote effects',async t=>{
-  const f=await fixture(t);let edited=JSON.stringify(f.spec),confirmed=false,valid=true;const notices:string[]=[];
-  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:async(_title:string,prefill:string)=>_title.startsWith('Assisted campaign status')?(notices.push(prefill),undefined):edited,confirm:async()=>confirmed,notify:(s:string)=>notices.push(s)}} as unknown as ExtensionContext;
+  const f=await fixture(t);const edited=JSON.stringify(f.spec);let confirmed=false,valid=true;const notices:string[]=[];
+  const ctx={cwd:f.cwd,mode:'tui',hasUI:true,sessionManager:{getSessionId:()=> 'human'},ui:{editor:async()=>edited,custom:mockDialog(()=>confirmed,(_title, body)=>notices.push(body))}} as unknown as ExtensionContext;
   const project=await Campaign.project(f.root,f.cwd),before=await fs.readdir(project);
   await campaignCommand(f.root,'new 5',ctx,()=>valid);assert.deepEqual(await fs.readdir(project),before);
   confirmed=true;valid=false;await assert.rejects(()=>campaignCommand(f.root,'new 5',ctx,()=>valid),/Session\/project changed/);

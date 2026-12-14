@@ -19,24 +19,24 @@ export function checkModel(plan: WorkflowPlan, ctx: ExtensionContext, nodeId?: s
   }
 }
 
-export async function approvePlan(input: WorkflowInput, ctx: ExtensionContext, signal: AbortSignal, preferencesRoot: string): Promise<ApprovedPlan | undefined> {
+export async function approvePlan(input: WorkflowInput, ctx: ExtensionContext, signal: AbortSignal, preferencesRoot: string, notice: (message: string) => void): Promise<ApprovedPlan | undefined> {
   if (ctx.mode !== 'tui' || !ctx.hasUI) throw new Error('workflow_run requires interactive Pi TUI approval; headless execution is not enabled.');
   signal.throwIfAborted();
   if (!ctx.model) throw new Error('Select a model before proposing a workflow.');
   const plan = classifyPlan(parsePlan({ ...input, profiles: undefined, provider: ctx.model.provider, model: ctx.model.id, defaultEffort: input.defaultEffort ?? 'off', concurrency: input.concurrency ?? 2 }));
   let document = await writeProposalDocument(plan);
   signal.throwIfAborted();
-  ctx.ui.notify(`DAG guardado en ${document.path}. Puedes revisarlo ahí; para cambiarlo, cancela y pide otra propuesta.`, 'info');
+  notice(`DAG guardado en ${document.path}. Puedes revisarlo ahí; para cambiarlo, cancela y pide otra propuesta.`);
   const profiles: NonNullable<WorkflowPlan['profiles']> = {};
   for (const level of REASONING_LEVELS.filter(level => plan.nodes.some(node => node.reasoning!.level === level))) {
     const nodes = plan.nodes.filter(node => node.reasoning!.level === level);
     let preferred: ModelProfile | undefined;
     try { preferred = await profilePreference(preferencesRoot, ctx.cwd, level); }
-    catch (error) { ctx.ui.notify(safeText(`Preferencia ${categoryLabel[level]} no válida: ${String(error)}. Selecciona explícitamente; no se ha aplicado.`), 'warning'); }
+    catch (error) { notice(`Preferencia ${categoryLabel[level]} no válida: ${String(error)}. Selecciona explícitamente; no se ha aplicado.`); }
     const available = [...ctx.modelRegistry.getAvailable()];
     if (!available.length) throw new Error('No authenticated models available.');
     const matches = (m: typeof available[number]) => preferred && m.provider === preferred.provider && m.id === preferred.model;
-    if (preferred && !available.some(matches)) ctx.ui.notify(safeText(`Modelo recordado para ${categoryLabel[level]} no disponible: ${preferred.provider}/${preferred.model}. Elige otro; no hay sustitución automática.`), 'warning');
+    if (preferred && !available.some(matches)) notice(`Modelo recordado para ${categoryLabel[level]} no disponible: ${preferred.provider}/${preferred.model}. Elige otro; no hay sustitución automática.`);
     available.sort((a,b) => Number(!!matches(b)) - Number(!!matches(a)) || Number(b.provider === ctx.model!.provider && b.id === ctx.model!.id) - Number(a.provider === ctx.model!.provider && a.id === ctx.model!.id));
     const labels = available.map((model, i) => safeText(`${i + 1}. ${model.provider}/${model.id}${matches(model) ? ' · preferencia del proyecto' : ''} · esfuerzos: ${getSupportedThinkingLevels(model).join(', ')}`).replace(/\s+/g, ' '));
     const selected = await ctx.ui.select(safeText(`Modelo · ${categoryLabel[level]} · no arranca ningún nodo`), labels, { signal });
@@ -44,7 +44,7 @@ export async function approvePlan(input: WorkflowInput, ctx: ExtensionContext, s
     const model = available[labels.indexOf(selected)]; if (!model) throw new Error('Invalid model selection.');
     const efforts = [...getSupportedThinkingLevels(model)];
     const remembered = preferred && model.provider === preferred.provider && model.id === preferred.model ? preferred : undefined;
-    if (remembered && !efforts.includes(remembered.effort)) ctx.ui.notify(`Effort recordado ${remembered.effort} ya no compatible para ${categoryLabel[level]}; debes seleccionar uno compatible.`, 'warning');
+    if (remembered && !efforts.includes(remembered.effort)) notice(`Effort recordado ${remembered.effort} ya no compatible para ${categoryLabel[level]}; debes seleccionar uno compatible.`);
     const requested = [...new Set(nodes.map(n => n.effort ?? plan.defaultEffort))];
     const suggestion = remembered && efforts.includes(remembered.effort) ? remembered.effort : requested.length === 1 && efforts.includes(requested[0]!) ? requested[0]! : efforts.includes(level) ? level : efforts[0];
     efforts.sort((a,b) => Number(b === suggestion) - Number(a === suggestion));

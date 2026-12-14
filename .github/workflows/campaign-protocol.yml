@@ -22,7 +22,8 @@ jobs:
           status=0
           git diff --quiet --no-ext-diff HEAD^1 HEAD -- \
             src/campaign.ts src/index.ts src/workspace.ts src/storage.ts \
-            src/history.ts src/benchmark.ts test/campaign.test.ts \
+            src/history.ts src/benchmark.ts src/dialog.ts src/background-ui.ts \
+            src/publication.ts test/campaign.test.ts test/dialog.test.ts \
             experiments/tla .github/workflows/campaign-protocol.yml || status=$?
           case "$status" in
             0) echo 'Campaign protocol unchanged; TLC not needed.' ;;

@@ -319,14 +319,14 @@ export default function workflows(pi: ExtensionAPI, delegate: typeof runAgent = 
     }
   };
 
-  pi.registerCommand('workflow', { description: 'Dashboard/history; campaign new N|list|status|open|link|close|finish|stop; background list|inspect|reconnect|cancel|review|revise; auto on|off|status; assess run-ID; benchmark case-ID; reuse run-ID', handler: async (args, ctx) => {
+  pi.registerCommand('workflow', { description: 'Dashboard/history; campaign new N|list|status|open|link|close|finish|stop (forms accept --from FILE); background list|inspect|reconnect|cancel|review|revise; auto on|off|status; assess run-ID; benchmark case-ID; reuse run-ID', handler: async (args, ctx) => {
     const [action, id, extra] = args.trim().split(/\s+/);
     if (action === 'campaign') {
       if (ctx.mode !== 'tui' || !ctx.hasUI || host?.approved) throw new Error('Campaign commands require the owner Pi TUI.');
       if (campaignBusy || active && !['list','status','stop'].includes(id!)) throw new Error('Another workflow/campaign operation is active.');
       attach(ctx); const captured = epoch;
       campaignBusy = true;
-      try { await campaignCommand(historyRoot, args.trim().split(/\s+/).slice(1), ctx, () => captured === epoch); }
+      try { await campaignCommand(historyRoot, args.trim().slice(action.length).trim(), ctx, () => captured === epoch); }
       finally { campaignBusy = false; }
       return;
     }

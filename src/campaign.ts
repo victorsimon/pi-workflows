@@ -1,6 +1,7 @@
+import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Compile } from 'typebox/compile';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -11,6 +12,7 @@ import { privateBytes, privateDirectory, syncDirectory } from './storage.ts';
 import { inspectRepository, validateWritePaths, repositoryBranch, campaignCommitEvidence } from './workspace.ts';
 
 const ID = /^campaign-\d{13}-[a-f0-9-]{36}$/;
+const MAX_FORM_BYTES = 256 * 1024;
 const sha = Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' });
 const hash = Type.String({ pattern: '^[a-f0-9]{64}$' });
 const text = (max = 2000) => Type.String({ minLength: 1, maxLength: max });
@@ -115,7 +117,7 @@ function apply(state: CampaignState, entry: Entry): void {
 }
 async function writeOnce(path: string, value: unknown): Promise<void> {
   const bytes = JSON.stringify(value);
-  if (Buffer.byteLength(bytes) > 256 * 1024) throw new Error('Campaign entry is too large.');
+  if (Buffer.byteLength(bytes) > MAX_FORM_BYTES) throw new Error('Campaign entry is too large.');
   const temporary = join(dirname(path), `.pending-${randomUUID()}`);
   try {
     const file = await fs.open(temporary, 'wx', 0o600);
@@ -240,9 +242,52 @@ export class Campaign {
 }
 
 const boundary = 'ASSISTED ONLY: run-linked evidence is host-validated locally. Entry/repeated external checks, PR, merge and CI are HUMAN-ATTESTED, NOT FORGE-VERIFIED. No models, Git writes, network requests, approvals or retries are launched by these commands. Existing workflow approvals remain mandatory. Sequencing is per campaign/working directory, not a repository-wide lock; do not count the same work in concurrent campaigns.';
-export async function campaignCommand(root: string, args: string[], ctx: ExtensionContext, current: () => boolean): Promise<void> {
-  const [action = 'list', id, runId, ...extra] = args;
+const mutations = ['open', 'link', 'close', 'finish', 'stop'] as const;
+
+async function readForm(cwd: string, path: string): Promise<string> {
+  safe(path);
+  const file = await fs.open(resolve(cwd, path), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > MAX_FORM_BYTES) throw new Error('Campaign form must be a regular file of at most 256 KiB.');
+    const bytes = Buffer.alloc(MAX_FORM_BYTES + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_FORM_BYTES) throw new Error('Campaign form exceeds 256 KiB.');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
+  } finally { await file.close(); }
+}
+
+function formJSON(text: string): unknown {
+  try { return JSON.parse(text); }
+  catch { throw new Error('Invalid campaign form JSON. Fix the source or omit --from to use the editor.'); }
+}
+
+const display = (value: string) => value.replace(/\n/g, '\n    ');
+const checkLines = (results: Static<typeof checks>) => results.map(({ id, result }) => `- ${display(id)}: passed — ${display(result)}`);
+function eventSummary(event: Event): string {
+  switch (event.kind) {
+    case 'open': return [`Topic: ${display(event.human.topic)}`, `Purpose: ${display(event.human.purpose)}`, `Paths: ${event.human.files.join(', ')}`, `Local base: ${event.localBase}`, 'Entry checks:', ...checkLines(event.human.entryChecks)].join('\n');
+    case 'link': return [`Run: ${event.hostProof.runId}`, `Manifest: ${event.hostProof.manifestSha256}`, `Patch: ${event.hostProof.patchSha256}`, `Snapshot: ${event.hostProof.snapshotHash}`, 'Candidate checks (two matching runs):', ...checkLines(event.human.candidateChecks[0])].join('\n');
+    case 'close': return [`PR: ${event.human.prUrl}`, `Head: ${event.human.head}`, `Merge: ${event.human.merge}`, `CI: ${display(event.human.workflow)} passed — ${event.human.ciUrl}`, `CI checkout: ${event.human.checkedOutCommit}`, `Local accepted commit: ${event.localAccepted}`, 'Acceptance checks (two matching runs):', ...checkLines(event.human.acceptanceChecks[0])].join('\n');
+    case 'finish': return `Finish early: ${display(event.human.reason)}`;
+    case 'stop': return `Stop (${event.human.outcome}): ${display(event.human.reason)}`;
+  }
+}
+
+export async function campaignCommand(root: string, args: string, ctx: ExtensionContext, current: () => boolean): Promise<void> {
+  const flag = /(?:^|\s)--from(?=\s|$)/.exec(args);
+  const path = flag ? args.slice(flag.index + flag[0].length).trim() : undefined;
+  const [action = 'list', id, runId, ...extra] = (flag ? args.slice(0, flag.index) : args).trim().split(/\s+/).filter(Boolean);
+  const mutation = mutations.find(kind => kind === action);
+  if (flag && (!path || !(action === 'new' || mutation))) throw new Error('--from requires a file path and a campaign mutation command.');
   if (extra.length) throw new Error('Unexpected campaign arguments.');
+  const form = async (title: string, template: unknown) => path === undefined
+    ? ctx.ui.editor(title, JSON.stringify(template, null, 2)) : readForm(ctx.cwd, path);
   if (action === 'list') {
     if (id) throw new Error('Usage: /workflow campaign list');
     const project = await Campaign.project(root, ctx.cwd);
@@ -257,10 +302,15 @@ export async function campaignCommand(root: string, args: string[], ctx: Extensi
   }
   if (action === 'new') {
     if (!id || runId || !/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error('Usage: /workflow campaign new N');
-    const edited = await ctx.ui.editor('Assisted campaign scope · JSON, no credentials', JSON.stringify({ intent: 'Reference the project intent and substantive topic criteria.', forgeRepository: 'owner/repo', targetBranch: 'main', allowedPaths: ['docs/methodology-draft.md'], acceptancePaths: ['docs/methodology-draft.md'], requiredChecks: ['tests'], deadline: Date.now() + 24 * 60 * 60 * 1000 }, null, 2));
+    const edited = await form('Assisted campaign scope · JSON, no credentials', { intent: 'Reference the project intent and substantive topic criteria.', forgeRepository: 'owner/repo', targetBranch: 'main', allowedPaths: ['docs/methodology-draft.md'], acceptancePaths: ['docs/methodology-draft.md'], requiredChecks: ['tests'], deadline: Date.now() + 24 * 60 * 60 * 1000 });
     if (edited === undefined) return;
-    const spec = parse(CampaignSpec, JSON.parse(edited));
-    if (!await ctx.ui.confirm(`Create assisted campaign for up to ${id} iterations?`, boundary + '\n' + JSON.stringify(spec, null, 2), { timeout: 120000 })) return;
+    const spec = parse(CampaignSpec, formJSON(edited));
+    validateSpec(spec);
+    if (spec.deadline <= Date.now()) throw new Error('Campaign deadline has passed.');
+    const deadline = new Date(spec.deadline);
+    const summary = [`Project: ${JSON.stringify(ctx.cwd)}`, `Target: ${spec.forgeRepository} / ${spec.targetBranch}`, `Intent: ${display(spec.intent)}`, `Allowed paths: ${spec.allowedPaths.join(', ')}`, `Acceptance paths: ${spec.acceptancePaths.join(', ') || 'none'}`, `Required checks: ${spec.requiredChecks.map(display).join(', ')}`, `Deadline: ${Number.isNaN(deadline.getTime()) ? spec.deadline : deadline.toISOString()}`].join('\n');
+    if (!current()) throw new Error('Session/project changed; campaign not saved.');
+    if (!await ctx.ui.confirm(`Create assisted campaign for up to ${id} iterations?`, `${summary}\n\n${boundary}`, { timeout: 120000 })) return;
     if (!current()) throw new Error('Session/project changed; campaign not saved.');
     const created = await Campaign.create(root, ctx.cwd, ctx.sessionManager.getSessionId(), Number(id), spec);
     ctx.ui.notify(`Assisted campaign ${created.state.authorization.id}: active; 0/${id}. Use open, then ordinary workflow_run approvals.`, 'info'); return;
@@ -268,7 +318,7 @@ export async function campaignCommand(root: string, args: string[], ctx: Extensi
   if (!id || action !== 'link' && runId || action === 'link' && !runId) throw new Error('Usage: /workflow campaign status|open|close|finish|stop ID, or link ID run-ID');
   const campaign = await Campaign.load(root, ctx.cwd, id);
   if (action === 'status') { await ctx.ui.editor('Assisted campaign status · read-only, no resume', boundary + '\n' + JSON.stringify(campaign.state, null, 2)); return; }
-  if (!['open','link','close','finish','stop'].includes(action)) throw new Error('Unknown campaign command.');
+  if (!mutation) throw new Error('Unknown campaign command.');
   const blankChecks = campaign.state.authorization.spec.requiredChecks.map(id => ({ id, passed: false, result: 'Record the actual result; passed must explicitly be true.' }));
   const templates = {
     open: { topic: 'One substantive topic', purpose: 'Why this serves the intent', files: campaign.state.authorization.spec.allowedPaths.slice(0, 1), entryChecks: blankChecks },
@@ -277,10 +327,11 @@ export async function campaignCommand(root: string, args: string[], ctx: Extensi
     finish: { reason: 'No further substantive topic fits the authorized scope.' },
     stop: { reason: 'Explain failure, uncertainty or cancellation. Stops the ledger only; cancel active workflows separately.', outcome: 'cancelled' },
   };
-  const edited = await ctx.ui.editor(`${action} · human attestation JSON`, JSON.stringify(templates[action as keyof typeof templates], null, 2));
+  const edited = await form(`${action} · human attestation JSON`, templates[mutation]);
   if (edited === undefined) return;
-  const event = await campaign.prepare(action as 'open', JSON.parse(edited), runId);
-  if (!await ctx.ui.confirm(`Record assisted campaign ${action}?`, boundary + '\n' + JSON.stringify(event, null, 2), { timeout: 120000 })) return;
+  const event = await campaign.prepare(mutation, formJSON(edited), runId);
+  if (!current()) throw new Error('Session/project changed; attestation not saved.');
+  if (!await ctx.ui.confirm(`Record assisted campaign ${action}?`, `${id}\n${eventSummary(event)}\n\n${boundary}`, { timeout: 120000 })) return;
   if (!current()) throw new Error('Session/project changed; attestation not saved.');
   const saved = await campaign.append(event, ctx.sessionManager.getSessionId(), current);
   ctx.ui.notify(`Assisted campaign ${id}: ${saved.state.status}; closed ${saved.state.closed}/${saved.state.authorization.maxIterations}. ${saved.state.current ? saved.state.current.proof ? 'Awaiting manual PR/merge/CI and close.' : 'Awaiting an ordinary approved workflow and link.' : 'No iteration launched; use open or finish.'}`, 'info');

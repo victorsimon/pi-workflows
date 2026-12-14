@@ -245,31 +245,66 @@ test('deadline and runtime changes do not resume execution; manual stop still wo
   assert.equal((await e.append(await e.prepare('stop',{outcome:'cancelled',reason:'Expired'}),'human')).state.status,'stopped');
 });
 
-test('the assisted command lifecycle opens, links and closes only after explicit human dialogs',async t=>{
-  const f=await fixture(t),id=f.get().state.authorization.id;let value:unknown;
-  const notices:string[]=[];let confirmed=true;
-  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:async()=>JSON.stringify(value),confirm:async()=>confirmed,notify:(s:string)=>notices.push(s)}} as unknown as ExtensionContext;
-  value={topic:'One topic',purpose:'Exercise the real command wrapper.',files:['file.txt'],entryChecks:f.results};
-  await campaignCommand(f.root,['open',id],ctx,()=>true);
-  const run=await f.makeRun();value={candidateChecks:[f.results,f.results]};
-  await campaignCommand(f.root,['link',id,run.id],ctx,()=>true);
+test('file-backed commands open, link and close only after explicit human confirmation',async t=>{
+  const f=await fixture(t),id=f.get().state.authorization.id;
+  const form='../form with spaces.json', file=join(f.cwd,form);
+  const write=(value:unknown)=>fs.writeFile(file,JSON.stringify(value));
+  const notices:string[]=[], summaries:string[]=[];let confirmed=true;
+  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),confirm:async (_title:string, summary:string)=>{summaries.push(summary);return confirmed;},notify:(s:string)=>notices.push(s)}} as unknown as ExtensionContext;
+  await write({topic:'One topic',purpose:'Exercise the real command wrapper.',files:['file.txt'],entryChecks:f.results});
+  await campaignCommand(f.root,`open ${id} --from ${form}`,ctx,()=>true);
+  assert.match(summaries.at(-1)!,/Topic: One topic[\s\S]*Entry checks:[\s\S]*tests: passed/);
+  const run=await f.makeRun();await write({candidateChecks:[f.results,f.results]});
+  await campaignCommand(f.root,`link ${id} ${run.id} --from ${file}`,ctx,()=>true);
+  assert.match(summaries.at(-1)!,/Manifest: [a-f0-9]{64}/);
   f.git('merge','--no-ff','-m','Manual merge',run.head);const merge=f.git('rev-parse','HEAD').toString().trim();
-  value=f.closeData(run.head,merge);const refs=f.git('for-each-ref').toString();
-  confirmed=false;await campaignCommand(f.root,['close',id],ctx,()=>true);
+  await write(f.closeData(run.head,merge));const refs=f.git('for-each-ref').toString();
+  confirmed=false;await campaignCommand(f.root,`close ${id} --from ${form}`,ctx,()=>true);
   assert.equal((await Campaign.load(f.root,f.cwd,id)).state.closed,0);
-  confirmed=true;await campaignCommand(f.root,['close',id],ctx,()=>true);
+  confirmed=true;await campaignCommand(f.root,`close ${id} --from ${form}`,ctx,()=>true);
+  assert.match(summaries.at(-1)!,/CI: Acceptance passed[\s\S]*Local accepted commit:/);
   assert.equal((await Campaign.load(f.root,f.cwd,id)).state.status,'completed');
   assert.equal(f.git('for-each-ref').toString(),refs);
   assert.ok(notices.some(n=>n.includes('completed; closed 1/1')));
+});
+
+test('new form import rejects invalid input and saves only the reviewed bytes after confirmation',async t=>{
+  const f=await fixture(t), form='../campaign.json', file=join(f.cwd,form);
+  const project=await Campaign.project(f.root,f.cwd),before=await fs.readdir(project);
+  let confirmed=false, dialogs=0;
+  const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:()=>assert.fail('Imported forms must not open the editor'),confirm:async (_title:string, summary:string)=>{
+    dialogs++;assert.match(summary,/Target: owner\/repo \/ main/);assert.match(summary,/Allowed paths: file.txt, cleanup.txt/);
+    if (confirmed) await fs.writeFile(file,JSON.stringify({...f.spec,intent:'Not reviewed'}));
+    return confirmed;
+  },notify:()=>{}}} as unknown as ExtensionContext;
+  const command=(args:string)=>campaignCommand(f.root,args,ctx,()=>true);
+  await assert.rejects(()=>command('new 1 --from'),/requires a file path/);
+  await assert.rejects(()=>command('list --from ../campaign.json'),/requires a file path and a campaign mutation command/);
+  await assert.rejects(()=>command('new 1 --from ..'),/regular file/);
+  await fs.writeFile(file,Buffer.alloc(256*1024+1));
+  await assert.rejects(()=>command(`new 1 --from ${form}`),/256 KiB/);
+  await fs.writeFile(file,'{"intent":"broken\ntext"}');
+  await assert.rejects(()=>command(`new 1 --from ${form}`),/Invalid campaign form JSON/);
+  await fs.writeFile(file,JSON.stringify({...f.spec, approved:true}));
+  await assert.rejects(()=>command(`new 1 --from ${form}`),/Invalid campaign data/);
+  assert.equal(dialogs,0);
+  await fs.writeFile(file,JSON.stringify(f.spec));
+  await command(`new 1 --from ${form}`);
+  assert.deepEqual(await fs.readdir(project),before);
+  confirmed=true;
+  await command(`new 1 --from ${form}`);
+  const [id]=(await fs.readdir(project)).filter(id=>!before.includes(id));
+  assert.equal((await Campaign.load(f.root,f.cwd,id!)).state.authorization.spec.intent,f.spec.intent);
+  assert.equal(dialogs,2);
 });
 
 test('TUI cancellation and session change save nothing; status is explicitly assisted with human-attested remote effects',async t=>{
   const f=await fixture(t);let edited=JSON.stringify(f.spec),confirmed=false,valid=true;const notices:string[]=[];
   const ctx={cwd:f.cwd,sessionManager:{getSessionId:()=> 'human'},ui:{editor:async(_title:string,prefill:string)=>_title.startsWith('Assisted campaign status')?(notices.push(prefill),undefined):edited,confirm:async()=>confirmed,notify:(s:string)=>notices.push(s)}} as unknown as ExtensionContext;
   const project=await Campaign.project(f.root,f.cwd),before=await fs.readdir(project);
-  await campaignCommand(f.root,['new','5'],ctx,()=>valid);assert.deepEqual(await fs.readdir(project),before);
-  confirmed=true;valid=false;await assert.rejects(()=>campaignCommand(f.root,['new','5'],ctx,()=>valid),/Session\/project changed/);
+  await campaignCommand(f.root,'new 5',ctx,()=>valid);assert.deepEqual(await fs.readdir(project),before);
+  confirmed=true;valid=false;await assert.rejects(()=>campaignCommand(f.root,'new 5',ctx,()=>valid),/Session\/project changed/);
   assert.deepEqual(await fs.readdir(project),before);
-  await campaignCommand(f.root,['status',f.get().state.authorization.id],ctx,()=>true);
+  await campaignCommand(f.root,`status ${f.get().state.authorization.id}`,ctx,()=>true);
   assert.match(notices[0]!,/ASSISTED ONLY/);assert.match(notices[0]!,/NOT FORGE-VERIFIED/);
 });

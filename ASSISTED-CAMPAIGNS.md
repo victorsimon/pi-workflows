@@ -19,11 +19,20 @@ All commands run only in the owner Pi TUI, not through model-callable tools, RPC
 /workflow campaign stop CAMPAIGN_ID
 ```
 
+To skip the JSON editor, append `--from FILE` to `new`, `open`, `link`, `close`, `finish`, or `stop`:
+
+```text
+/workflow campaign new 1 --from ../campaign.json
+/workflow campaign open CAMPAIGN_ID --from ../open.json
+```
+
+Use the same JSON fields as the corresponding editor form. The file is the last argument; use its literal absolute path or a path relative to the Pi working directory, with spaces allowed and no shell quoting. Imports require a regular UTF-8 file of at most 256 KiB and validate the same schemas as the editor. Pi shows a readable summary of the parsed data and still requires explicit human confirmation. The confirmed data is not re-read from the file. The file cannot start or approve a workflow. Omit `--from` to use the editor.
+
 `N` is a positive safe integer, not a hardcoded ten. It limits closed iterations. `finish` ends early when no substantive topic fits; it never creates filler iterations. A separate technical storage limit stops ledger growth at 10,000 events. Active campaigns may be inspected after reload, but never execute or advance automatically.
 
 ## Create a campaign
 
-`new N` opens an exact JSON form containing:
+The `new N` form contains:
 
 - `intent`: a reference to the project's intent and the criteria for substantive topics.
 - `forgeRepository`: the GitHub `owner/repository` whose PR and CI URLs will be recorded.

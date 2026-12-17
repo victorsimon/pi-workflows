@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import select
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -76,7 +77,6 @@ with tempfile.TemporaryDirectory(prefix="pi-workflows-tui-") as agent:
             collect(0.1)
 
     def approve(categories=1, choose_medium_alternative=False):
-        wait_for('DAG guardado en')
         for i in range(categories):
             wait_for('Modelo ·')
             if choose_medium_alternative and i == 1: os.write(master,b'\x1b[B'); collect(.1)
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="pi-workflows-tui-") as agent:
         collect(2)
         if AUTO:
             os.write(master,b'/workflow auto on\r')
-            wait_for('Activar routing'); os.write(master,b'\r'); wait_for('Workflow auto: ON')
+            wait_for('Activar routing'); os.write(master,b'\r'); wait_for('Workflow auto: ON'); os.write(master,b'\x1b'); collect(.3)
         os.write(master, b"/workflow-profiles-smoke\r" if PROFILES else b"/workflow-auto-smoke\r" if AUTO else b"/workflow-revision-smoke\r" if REVISION else b"/workflow-verified-smoke\r" if VERIFIED else b"/workflow-writer-smoke\r" if WRITER else b"/workflow-smoke\r")
         approve(3 if PROFILES else 1 if AUTO or REVISION or WRITER else 2, choose_medium_alternative=PROFILES)
         collect(0.3)
@@ -110,18 +110,27 @@ with tempfile.TemporaryDirectory(prefix="pi-workflows-tui-") as agent:
             approve(); wait_for('AUTO_SMOKE_PASSED')
             run=json.loads((config/'auto-smoke.json').read_text())['id']
             output.clear(); os.write(master,f'/workflow assess {run}\r'.encode()); wait_for('Valoraci'); os.write(master,b'\r')
-            wait_for('Guardar esta valoraci'); os.write(master,b'\r'); wait_for('Valoraci')
+            wait_for('Guardar esta valoraci'); os.write(master,b'\r'); wait_for('humana guardada'); os.write(master,b'\x1b')
             collect(.5); output.clear(); os.write(master,b'/workflow benchmark native-auto\r'); wait_for('Comparaci'); wait_for('comparable')
-            os.write(master,b'\x1b'); collect(.3); output.clear(); os.write(master,b'/reload\r'); collect(2)
-            os.write(master,b'/workflow auto status\r'); wait_for('Workflow auto: OFF')
+            os.write(master,b'\x1b'); collect(.3); output.clear(); os.write(master,b'/reload\r'); wait_for('Reloaded keybindings')
+            os.write(master,b'/workflow auto status'); collect(.3); os.write(master,b'\r'); wait_for('Workflow auto: OFF')
+            os.write(master,b'\x1b')
         elif REVISION:
             wait_for("Aprobar plan v2", timeout=15)
-            os.write(master, b"\r")
+            os.write(master, b"\x1b[B\x1b[B\r")
             wait_for("REVISION_SMOKE_PASSED", timeout=15)
         elif WRITER:
             wait_for("w1/write")
-            wait_for("Guardar este parche validado", timeout=20)
-            os.write(master, b"\r")
+            wait_for("Guardar este parche", timeout=20)
+            output.clear()
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 10, 48, 0, 0))
+            process.send_signal(signal.SIGWINCH)
+            wait_for("No guardar"); wait_for("Sí · guardar")
+            output.clear(); os.write(master, b"\x1b[B\r"); wait_for("diff --git")
+            output.clear(); os.write(master, b"\x1b"); wait_for("No guardar")
+            os.write(master, b"\x1b[B\x1b[B\r")
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
+            process.send_signal(signal.SIGWINCH)
             wait_for("VERIFICATION_SMOKE_PASSED" if VERIFIED else "WRITER_SMOKE_PASSED", timeout=15)
         else:
             wait_for("w1/a")

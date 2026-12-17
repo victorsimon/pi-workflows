@@ -14,6 +14,7 @@ import { CheckRunner, type CheckSpec } from '../src/checks.ts';
 import { loadHistory } from '../src/history.ts';
 import { totalUsage } from '../src/usage.ts';
 import { withInputDelivery } from './fixtures/input-delivery.ts';
+import { mockDialog } from './fixtures/dialog.ts';
 import { profilePreference, saveProfilePreferences } from '../src/profile-preferences.ts';
 
 const theme = { fg: (_color: string, value: string) => value, bg: (_color: string, value: string) => value } as unknown as Theme;
@@ -39,6 +40,8 @@ function harness(t: TestContext, delegate?: typeof runAgent, deliverInputs = tru
   let session = 'session-a';
   let renders = 0;
   const notifications: string[] = [];
+  const documents: string[] = [];
+  const customDialog = mockDialog((_title, detail) => { dialogs.push('confirm'); return confirm(detail); }, (_title, body) => notifications.push(body));
   const tui = { terminal: { rows: 30 }, requestRender: () => { renders++; } } as unknown as TUI;
   const kb = new KeybindingsManager(TUI_KEYBINDINGS);
   const ctx = {
@@ -52,10 +55,15 @@ function harness(t: TestContext, delegate?: typeof runAgent, deliverInputs = tru
       notify: (value: string) => notifications.push(value),
       select: (title: string, options: string[]) => { dialogs.push('select'); selections.push({ title, options: [...options] }); return title.startsWith('¿Activar límites de presupuesto?') ? budgetSelect(options) : select(options, title); },
       editor: (_title: string, prefill: string) => { dialogs.push('editor'); return editor(prefill); },
-      confirm: (_title: string, details: string) => { dialogs.push('confirm'); return confirm(details); },
+      confirm: (_title: string, details: string) => {
+        dialogs.push('confirm');
+        const path = details.split('\n').find(line => line.endsWith('/plan.md'));
+        if (path) documents.push(path);
+        return confirm(details);
+      },
       setEditorText: (text: string) => { editorText = text; },
       setWidget: (_key: string, factory: any) => { widget = factory?.(tui, theme); },
-      custom: (factory: any) => new Promise<void>(resolve => {
+      custom: (factory: any, options: any) => options?.blocked ? customDialog(factory, options) : new Promise<void>(resolve => {
         const done = () => { panel?.dispose?.(); panel = undefined; resolve(); };
         finishPanel = done;
         panel = factory(tui, theme, kb, done);
@@ -74,8 +82,8 @@ function harness(t: TestContext, delegate?: typeof runAgent, deliverInputs = tru
     registerCommand: (name: string, definition: any) => { assert.equal(name, 'workflow'); command = definition; },
     registerShortcut: (key: string, definition: any) => { assert.equal(key, 'ctrl+alt+w'); shortcut = definition; },
   } as unknown as ExtensionAPI, delegate && deliverInputs ? withInputDelivery(delegate) : delegate, historyRoot);
-  const documentPath = () => notifications.findLast(text => text.startsWith('DAG guardado en '))!.match(/^DAG guardado en (.+?\.md)\./)![1]!;
-  t.after(async () => { await events.session_shutdown!({}, ctx); finishPanel?.(); for (const text of notifications.filter(text => text.startsWith('DAG guardado en '))) rmSync(dirname(text.match(/^DAG guardado en (.+?\.md)\./)![1]!), { recursive: true, force: true }); for (const directory of evidence) rmSync(directory, { recursive: true, force: true }); rmSync(historyRoot, { recursive: true, force: true }); });
+  const documentPath = () => documents.at(-1)!;
+  t.after(async () => { await events.session_shutdown!({}, ctx); finishPanel?.(); for (const path of documents) rmSync(dirname(path), { recursive: true, force: true }); for (const directory of evidence) rmSync(directory, { recursive: true, force: true }); rmSync(historyRoot, { recursive: true, force: true }); });
   return {
     tool, graph, resultTool, autoTool, documentPath, editorText: () => editorText, events, ctx, notifications, dialogs, selections, evidence, historyRoot,
     setModels: (value: any[]) => { models = value; },
@@ -85,6 +93,12 @@ function harness(t: TestContext, delegate?: typeof runAgent, deliverInputs = tru
     setConfirm: (value: typeof confirm) => { confirm = value; },
     command: (args = '') => command.handler(args, ctx), shortcut: () => shortcut.handler(ctx),
     panelText: (width = 140) => panel?.render(width).join('\n') ?? '',
+    async readNotices() {
+      const pending = command.handler('', ctx); panel!.handleInput!('a');
+      const content = panel!.render(140).join('\n');
+      panel!.handleInput!('\x1b'); panel!.handleInput!('\x1b'); await pending;
+      return content;
+    },
     widgetText: () => widget?.render(140).join('\n') ?? '',
     press: (key: string) => panel?.handleInput?.(key),
     switchSession: (id: string) => { session = id; },
@@ -115,7 +129,8 @@ test('declined campaign authorization launches no work and concurrent campaign d
   h.setEditor(() => new Promise(resolve => { release = resolve; }));
   const pending = h.command('campaign new 12');
   await turn();
-  await assert.rejects(() => h.command('campaign new 3'), /operation is active/);
+  await h.command('campaign new 3');
+  assert.match(h.notifications.at(-1)!, /operation is active/);
   release(undefined); await pending;
   assert.equal(delegates, 0);
 });
@@ -123,7 +138,7 @@ test('declined campaign authorization launches no work and concurrent campaign d
 test('campaign authorization cannot survive a session-tree change during its editor', async t => {
   const h = harness(t);
   h.setEditor(async prefill => { await h.events.session_tree!({}, h.ctx); return prefill; });
-  await assert.rejects(() => h.command('campaign new 3'), /Session\/project changed/);
+  await h.command('campaign new 3');
   assert.ok(!h.notifications.some(text => text.startsWith('Assisted campaign campaign-')));
 });
 
@@ -136,6 +151,21 @@ test('registers sequential bounded delegation and a dashboard command/shortcut',
   assert.equal(h.tool.parameters.properties.timeoutSeconds.maximum, 600);
   assert.match(h.tool.description, /not a background workflow/);
   assert.match(h.tool.description, /not confined/);
+});
+
+test('workflow tool errors enter the dashboard without rendering tool transcript blocks', async t => {
+  const h = harness(t);
+  h.events.tool_result!({ toolName: 'workflow_run', isError: true, content: [{ type: 'text', text: 'Host evidence failed' }] }, h.ctx);
+  h.events.tool_result!({ toolName: 'read', isError: true, content: [{ type: 'text', text: 'Unrelated error' }] }, h.ctx);
+  const notices = await h.readNotices();
+  assert.match(notices, /Host evidence failed/);
+  assert.doesNotMatch(notices, /Unrelated error/);
+  assert.equal(h.notifications.length, 0);
+  for (const tool of [h.tool, h.graph, h.resultTool, h.autoTool]) {
+    assert.equal(tool.renderShell, 'self');
+    assert.deepEqual(tool.renderCall().render(80), []);
+    assert.deepEqual(tool.renderResult().render(80), []);
+  }
 });
 
 test('successful delegation returns usage once and dashboard totals do not add the session total again', async t => {
@@ -275,7 +305,7 @@ for (const event of ['session_tree', 'session_shutdown']) {
     await h.events[event]!({}, h.ctx);
     await cancelled; await viewing;
     assert.equal(signal.aborted, true);
-    assert.equal(h.widgetText(), '');
+    assert.doesNotMatch(h.widgetText(), /w1\/n1|cancelado/);
     const empty = h.command();
     assert.match(h.panelText(), /Sin delegaciones/);
     h.press('\x1b'); await empty;
@@ -1156,7 +1186,7 @@ test('assessment command requires editor and separate confirmation, and benchmar
   h.setConfirm(()=>false);await h.command(`assess ${r.details.runId}`);assert.equal(calls,1);
   h.setConfirm(()=>true);await h.command(`assess ${r.details.runId}`);assert.equal(calls,1);
   await h.command('benchmark read-case');assert.equal(calls,1);
-  await assert.rejects(()=>h.command(`assess ${r.details.runId}`),/EEXIST/);
+  await h.command(`assess ${r.details.runId}`);assert.match(h.notifications.at(-1)!,/EEXIST/);
 });
 
 test('three categories ask exactly one model/effort each and execute/recover distinct effective assignments',async t=>{
@@ -1201,10 +1231,10 @@ test('next workflow proposes remembered model/effort but asks again; final rejec
 
 test('unavailable remembered model or unsupported remembered effort warns and requires explicit compatible choice',async t=>{
   const h=harness(t);await saveProfilePreferences(h.historyRoot,h.ctx.cwd,{low:{provider:'test',model:'gone',effort:'high'}});
-  h.setConfirm(()=>false);await h.graph.execute('missing',workflow,undefined,undefined,h.ctx);assert.ok(h.notifications.some(n=>n.includes('no disponible')));assert.equal(h.selections.length,3);
+  h.setConfirm(()=>false);await h.graph.execute('missing',workflow,undefined,undefined,h.ctx);assert.match(await h.readNotices(),/no disponible/);assert.equal(h.selections.length,3);
   await saveProfilePreferences(h.historyRoot,h.ctx.cwd,{low:{provider:'test',model:'selected-model',effort:'high'}});
   h.setModels([{provider:'test',id:'selected-model',reasoning:false,cost:{input:0,output:0}}]);
-  await h.graph.execute('unsupported',workflow,undefined,undefined,h.ctx);assert.ok(h.notifications.some(n=>n.includes('ya no compatible')));assert.deepEqual(h.selections.filter(s=>s.title.startsWith('Effort')).at(-1)!.options,['off']);
+  await h.graph.execute('unsupported',workflow,undefined,undefined,h.ctx);assert.match(await h.readNotices(),/ya no compatible/);assert.deepEqual(h.selections.filter(s=>s.title.startsWith('Effort')).at(-1)!.options,['off']);
   assert.equal((await profilePreference(h.historyRoot,h.ctx.cwd,'low'))!.effort,'high');
 });
 

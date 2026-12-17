@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { parsePlan } from '../src/plan.ts';
 import { BackgroundUI } from '../src/background-ui.ts';
+import { mockDialog } from './fixtures/dialog.ts';
 import { readState, request, type Job } from '../src/supervisor.ts';
 import { loadHistory } from '../src/history.ts';
 
@@ -31,7 +32,7 @@ async function fixture(t: TestContext, cycles = 1, seconds = 30) {
   const client = (session: string, confirm: (title: string) => Promise<boolean> = async () => true) => {
     const entries: any[] = [];
     const pi = { appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }) } as unknown as ExtensionAPI;
-    const ctx = { cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => session, getEntries: () => entries }, ui: { notify() {}, confirm } } as unknown as ExtensionContext;
+    const ctx = { cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => session, getEntries: () => entries }, ui: { confirm, custom: mockDialog(title => confirm(title)) } } as unknown as ExtensionContext;
     const ui = new BackgroundUI(pi, history, () => {}, worker); clients.push(ui); return { ui, ctx };
   };
   t.after(async () => {
@@ -61,7 +62,7 @@ test('two remote revisions survive detach/adoption, use fresh decisions and one 
 
 test('remote rejection never applies v2 or launches its proposed stages', async t => {
   const f = await fixture(t); await wait(f.job, 'awaiting_revision');
-  const no = f.client('rejector', async title => !title.startsWith('¿Aprobar plan'));
+  const no = f.client('rejector', async title => !title.startsWith('Aprobar plan'));
   await no.ui.command('revise', f.job.control.id, no.ctx);
   const done = await wait(f.job); assert.equal(done.result.details.planVersion, 1); assert.equal(done.result.details.budget.launched, 1); assert.equal(done.result.isError, true);
 });
@@ -83,7 +84,7 @@ test('stale owner/nonce and publication action cannot authorize a DAG revision',
 
 test('proposal artifact changed during the remote dialog cannot be applied', async t => {
   const f = await fixture(t); const pending = await wait(f.job, 'awaiting_revision');
-  const malicious = f.client('editor', async title => { if (title.startsWith('¿Aprobar plan')) await fs.writeFile(pending.revision!.proposal.artifactPath, 'changed'); return true; });
+  const malicious = f.client('editor', async title => { if (title.startsWith('Aprobar plan')) await fs.writeFile(pending.revision!.proposal.artifactPath, 'changed'); return true; });
   await malicious.ui.command('revise', f.job.control.id, malicious.ctx);
   const done = await wait(f.job); assert.notEqual(done.stage, 'completed'); assert.equal(done.budget?.launched, 1); assert.match(done.error ?? '', /Evidence/);
 });

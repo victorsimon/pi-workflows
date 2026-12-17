@@ -11,6 +11,7 @@ import { inspectRepository } from '../src/workspace.ts';
 import { digest } from '../src/evidence.ts';
 import { parsePlan } from '../src/plan.ts';
 import { BackgroundUI } from '../src/background-ui.ts';
+import { mockDialog } from './fixtures/dialog.ts';
 import { launchSupervisor, request, readState, type Job, type ApprovedScope } from '../src/supervisor.ts';
 
 const enabled = process.env.PI_WORKFLOWS_DOCKER_TESTS === '1';
@@ -38,7 +39,7 @@ async function fixture(t: TestContext, multiple = false) {
   const history = join(root, 'history'); const entries: any[] = [];
   let confirm: (title: string) => Promise<boolean> = async () => true;
   const pi = { appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }) } as unknown as ExtensionAPI;
-  const ctx = { cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => 'owner', getEntries: () => entries }, ui: { notify() {}, confirm: (title: string) => confirm(title) } } as unknown as ExtensionContext;
+  const ctx = { cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => 'owner', getEntries: () => entries }, ui: { confirm: (title: string) => confirm(title), custom: mockDialog(title => confirm(title)) } } as unknown as ExtensionContext;
   const ui = new BackgroundUI(pi, history, () => {}, worker); let job: Job | undefined;
   t.after(async () => {
     await ui.detach();

@@ -76,12 +76,14 @@ export function totalsText(runs: readonly RunRecord[]): string {
 export function createDashboard(
   getRuns: () => readonly RunRecord[], cancel: (id: string) => void,
   tui: TUI, theme: Theme, kb: KeybindingsManager, done: () => void,
+  getNotices: () => readonly string[] = () => [],
 ) {
   let selectedId: string | undefined;
   let list: SelectList | undefined;
   let items: RunRecord[] = [];
   let pageSize = 1;
   let detail = false;
+  let noticesOpen = false;
   let confirmCancel = false;
   let disposed = false;
   const text = new Text('', 0, 0);
@@ -98,6 +100,12 @@ export function createDashboard(
       const fit = (line: string) => truncateToWidth(line, Math.max(1, width), '…', true);
       const surface = (lines: string[]) => lines.map(line => theme.bg('customMessageBg', fit(line)));
       const key = (action: Parameters<KeybindingsManager['getKeys']>[0]) => kb.getKeys(action).join('/') || 'sin tecla';
+      if (noticesOpen) {
+        text.setText(getNotices().join('\n\n') || 'No hay avisos en esta sesión.');
+        const lines = scroll.render(Math.max(1, width));
+        scroll.updateLayout(lines.length, Math.max(0, height - 2), () => tui.requestRender());
+        return surface(['Avisos de workflows', ...lines.slice(scroll.scrollTop, scroll.scrollTop + scroll.viewportHeight), `${key('tui.select.cancel')} volver`].slice(0, height));
+      }
       if (height < 9 || width < 16) return surface(['Workflows', 'Amplía la terminal para ver el dashboard.', `${key('tui.select.cancel')} cierra sin cancelar`].slice(0, Math.max(1, tui.terminal.rows)));
       const bodyWidth = width - 4;
       const compact = height < 16;
@@ -128,7 +136,7 @@ export function createDashboard(
       footer.push(row(theme.fg(confirmCancel ? 'warning' : 'dim', confirmCancel
         ? `¿Cancelar ${selectedId} (workflow completo)? ${key('tui.select.confirm')} confirma; ${key('tui.select.cancel')} vuelve`
         : `${key('tui.select.up')}/${key('tui.select.down')} ${detail ? 'scroll' : 'seleccionar'} · ${key('tui.select.confirm')} ${detail ? 'volver' : 'detalle'} · c cancelar workflow`)));
-      footer.push(row(theme.fg('dim', `${key('tui.select.cancel')} ${detail ? 'volver a nodos' : 'cerrar — el trabajo continúa'} · * consumo parcial`)), bottom);
+      footer.push(row(theme.fg('dim', `${key('tui.select.cancel')} ${detail ? 'volver a nodos' : 'cerrar — el trabajo continúa'} · a avisos (${getNotices().length}) · * consumo parcial`)), bottom);
       const tableWidth = Math.max(1, bodyWidth - 4);
       const columns = tableWidth >= 60 ? [10, 12, 8, 12, 14] : tableWidth >= 40 ? [8, 12, 7, 10] : tableWidth >= 30 ? [8, 12, 7] : [8, 12];
       const cells = (values: string[], coloredStatus?: RunStatus) => columns.map((size, index) => {
@@ -186,11 +194,19 @@ export function createDashboard(
     },
     handleInput(data: string): void {
       if (disposed) return;
-      if (confirmCancel) {
+      if (noticesOpen) {
+        if (kb.matches(data, 'tui.select.cancel') || data === 'a') { noticesOpen = false; scroll.scrollToStart(); }
+        else if (kb.matches(data, 'tui.select.up')) scroll.scrollBy(-1);
+        else if (kb.matches(data, 'tui.select.down')) scroll.scrollBy(1);
+        else if (kb.matches(data, 'tui.select.pageUp')) scroll.scrollBy(-scroll.viewportHeight);
+        else if (kb.matches(data, 'tui.select.pageDown')) scroll.scrollBy(scroll.viewportHeight);
+      } else if (confirmCancel) {
         if (kb.matches(data, 'tui.select.confirm')) { if (selectedId) cancel(selectedId); confirmCancel = false; }
         else if (kb.matches(data, 'tui.select.cancel')) confirmCancel = false;
       } else if (kb.matches(data, 'tui.select.cancel')) {
         if (detail) detail = false; else { close(); return; }
+      } else if (data === 'a' && !detail) {
+        noticesOpen = true; scroll.scrollToStart();
       } else if (data === 'c') {
         const run = selected();
         if (run && run.finishedAt === undefined) confirmCancel = true;

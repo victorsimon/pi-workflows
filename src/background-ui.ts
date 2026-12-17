@@ -9,6 +9,7 @@ import type { RunRecord } from './dashboard.ts';
 import { safeText } from './dashboard.ts';
 import { digest } from './evidence.ts';
 import { loadHistory } from './history.ts';
+import { confirmPublication, showWorkflowText, workflowDecision } from './dialog.ts';
 
 export class BackgroundUI {
   private root: string;
@@ -18,14 +19,16 @@ export class BackgroundUI {
   private ctx?: ExtensionContext;
   private binding?: string;
   private client = randomUUID();
+  private lifecycle = new AbortController();
   private jobs = new Map<string, Job>();
   private timer?: ReturnType<typeof setInterval>;
   private polling = false;
   private ready: Promise<void> = Promise.resolve();
   private workerFile?: string;
   private restored = new Map<string, RunRecord[]>();
-  constructor(pi: ExtensionAPI, historyRoot: string, replace: (id: string, records: RunRecord[]) => void, workerFile?: string) {
-    this.pi = pi; this.historyRoot = historyRoot; this.root = join(historyRoot, 'supervisors'); this.replace = replace; this.workerFile = workerFile;
+  private notice: (message: string) => void;
+  constructor(pi: ExtensionAPI, historyRoot: string, replace: (id: string, records: RunRecord[]) => void, workerFile?: string, notice: (message: string) => void = () => {}) {
+    this.pi = pi; this.historyRoot = historyRoot; this.root = join(historyRoot, 'supervisors'); this.replace = replace; this.workerFile = workerFile; this.notice = notice;
   }
   async bind(ctx: ExtensionContext): Promise<void> {
     const binding = `${ctx.sessionManager.getSessionId()}\0${ctx.cwd}`;
@@ -49,7 +52,7 @@ export class BackgroundUI {
   }
   private watch(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.poll().catch(error => { try { this.ctx?.ui.notify(safeText(String(error)), 'warning'); } catch { /* Detached UI is best-effort, never another start. */ } }); }, 1000);
+    this.timer = setInterval(() => { void this.poll().catch(error => { try { if (this.ctx?.mode === 'tui') this.notice(String(error)); } catch { /* Detached UI is best-effort, never another start. */ } }); }, 1000);
     this.timer.unref();
   }
   async poll(): Promise<void> {
@@ -61,7 +64,7 @@ export class BackgroundUI {
     try {
       let jobs: Job[];
       try { jobs = await listJobs(this.root, ctx.cwd); }
-      catch (error) { jobs = [...this.jobs.values()]; if (ctx.hasUI) ctx.ui.notify(safeText(`Supervisor registry unavailable: ${String(error)}`), 'warning'); }
+      catch (error) { jobs = [...this.jobs.values()]; if (ctx === this.ctx && client === this.client && ctx.mode === 'tui') this.notice(`Supervisor registry unavailable: ${String(error)}`); }
       for (const known of this.jobs.values()) if (isLive(known.state?.stage) && !jobs.some(job => job.control.id === known.control.id)) jobs.push(known);
       await Promise.all(jobs.map(async job => {
         try {
@@ -81,7 +84,7 @@ export class BackgroundUI {
             const history = await loadHistory(this.historyRoot, ctx.cwd, state.runId);
             saved = history.runs.find(records => records[0]?.runId === state.runId);
             if (saved && ctx === this.ctx && client === this.client) this.restored.set(job.control.id, saved);
-            else { state.error = 'Saved result evidence could not be validated; inspect history warnings.'; if (ctx.hasUI) ctx.ui.notify(safeText(state.error), 'warning'); }
+            else { state.error = 'Saved result evidence could not be validated; inspect history warnings.'; if (ctx === this.ctx && client === this.client && ctx.mode === 'tui') this.notice(state.error); }
           }
           rows = saved ?? state.records.map(record => ({ ...record, status: 'uncertain' as const, error: state.error }));
         }
@@ -92,11 +95,11 @@ export class BackgroundUI {
         if (state.stage === 'awaiting_revision' && state.revision && state.session === ctx.sessionManager.getSessionId()) {
           const challenge = state.revision.id;
           const seen = ctx.sessionManager.getEntries?.().some(entry => entry.type === 'custom' && entry.customType === 'workflow-revision-notice' && (entry.data as any)?.challenge === challenge);
-          if (!seen) { this.pi.appendEntry?.('workflow-revision-notice', { id: job.control.id, challenge }); if (ctx.hasUI) ctx.ui.notify(`Revisión pendiente: /workflow revise ${job.control.id}. No se aprueba al reconectar.`, 'info'); }
+          if (!seen) { this.pi.appendEntry?.('workflow-revision-notice', { id: job.control.id, challenge }); if (ctx.mode === 'tui') this.notice(`Revisión pendiente: /workflow revise ${job.control.id}. No se aprueba al reconectar.`); }
         }
         if (!unfinished && state.session === ctx.sessionManager.getSessionId()) {
           const seen = ctx.sessionManager.getEntries?.().some(entry => entry.type === 'custom' && entry.customType === 'workflow-background-notice' && (entry.data as any)?.id === job.control.id);
-          if (!seen) { this.pi.appendEntry?.('workflow-background-notice', { id: job.control.id, runId: state.runId, state: state.stage }); if (ctx.hasUI) ctx.ui.notify(safeText(`${job.control.id}: ${state.stage}. /workflow inspect ${job.control.id}; workflow_result recupera el resultado.`), state.stage === 'completed' ? 'info' : 'warning'); }
+          if (!seen) { this.pi.appendEntry?.('workflow-background-notice', { id: job.control.id, runId: state.runId, state: state.stage }); if (ctx.mode === 'tui') this.notice(`${job.control.id}: ${state.stage}. /workflow inspect ${job.control.id}; workflow_result recupera el resultado.`); }
         }
       }));
       if (ctx !== this.ctx || client !== this.client) return;
@@ -109,10 +112,11 @@ export class BackgroundUI {
   async command(action: string, id: string | undefined, ctx: ExtensionContext): Promise<void> {
     if (ctx.mode !== 'tui' || !ctx.hasUI) throw new Error('Supervisor controls require Pi TUI.');
     await this.bind(ctx);
-    if (action === 'list') { ctx.ui.notify([...this.jobs.values()].map(job => `${job.control.id}: ${!job.reachable && isLive(job.state?.stage) ? 'incierto; último estado ' : ''}${job.state?.stage ?? 'unknown'}${job.reachable ? ' (conectado)' : ''}`).join('\n') || 'Sin runs en segundo plano en este proyecto.', 'info'); return; }
+    if (action === 'list') { await showWorkflowText(ctx, 'Workflows en segundo plano', [...this.jobs.values()].map(job => `${job.control.id}: ${!job.reachable && isLive(job.state?.stage) ? 'incierto; último estado ' : ''}${job.state?.stage ?? 'unknown'}${job.reachable ? ' (conectado)' : ''}`).join('\n') || 'Sin runs en segundo plano en este proyecto.'); return; }
     const job = this.jobs.get(id ?? ''); if (!job) throw new Error('Unknown supervisor in this project; use /workflow list.');
-    if (['reconnect', 'cancel', 'review', 'revise'].includes(action) && job.state && !isLive(job.state.stage)) { ctx.ui.notify(`${job.control.id}: ${job.state.stage}; resultado guardado, sin reactivar ni cancelar procesos. Usa workflow_result.`, 'info'); return; }
+    if (['reconnect', 'cancel', 'review', 'revise'].includes(action) && job.state && !isLive(job.state.stage)) { await showWorkflowText(ctx, 'Workflow finalizado', `${job.control.id}: ${job.state.stage}; resultado guardado, sin reactivar ni cancelar procesos. Usa workflow_result.`); return; }
     if (['reconnect', 'cancel', 'review', 'revise'].includes(action)) {
+      const client = this.client, signal = this.lifecycle.signal;
       let status = await request(job, ctx.sessionManager.getSessionId(), this.client, 'status');
       if (status.session !== ctx.sessionManager.getSessionId() || status.client !== this.client) {
         if (!await ctx.ui.confirm('¿Adoptar el control de este run sin relanzarlo?', safeText(`${job.control.id}\nProyecto: ${job.control.cwd}\nSesión propietaria: ${status.session}\nNueva sesión: ${ctx.sessionManager.getSessionId()}`))) return;
@@ -132,8 +136,9 @@ export class BackgroundUI {
         const binding = digest(JSON.stringify({ proposal, instance: job.control.instance, session: status.session, client: status.client, generation: status.generation }));
         if (challenge.binding !== binding || proposal.artifactRef !== `${artifactId}@${digest(bytes)}` || JSON.stringify(JSON.parse(bytes.toString())) !== JSON.stringify(proposal.revision)) throw new Error('Revision proposal/hash changed; not approved.');
         const revision = proposal.revision;
-        const accepted = await ctx.ui.confirm(`¿Aprobar plan v${version} en segundo plano y sus etapas/correcciones?`, safeText(`Job: ${job.control.id}\nHash padre: ${revision.parentHash}\nHash nuevo: ${revision.hash}\nCambios: ${revision.changed.join(', ')}\nInvalidación transitiva: ${revision.invalidated.join(', ')}\nResultados conservados: ${revision.retained.join(', ')}\nAgentes restantes: ${revision.remainingAgents}\nNo reinicia ni amplía presupuesto, deadline global, modelo, roles o paths. NO aprueba publicación del parche.\n\n${JSON.stringify(revision.plan, null, 2)}`));
-        await request(job, ctx.sessionManager.getSessionId(), this.client, 'revision', { decision: { id: challenge.id, binding: challenge.binding, generation: challenge.generation, accepted: accepted === true } });
+        const accepted = await workflowDecision(ctx, { title: `Aprobar plan v${version} en segundo plano`, summary: [`Cambios: ${revision.changed.length} · agentes restantes: ${revision.remainingAgents}`, 'No autoriza guardar el parche ni amplía límites.'], yes: 'Sí · aprobar', no: 'No aprobar', detailLabel: 'Ver plan', detail: `Job: ${job.control.id}\nHash padre: ${revision.parentHash}\nHash nuevo: ${revision.hash}\nCambios: ${revision.changed.join(', ')}\nInvalidación transitiva: ${revision.invalidated.join(', ')}\nResultados conservados: ${revision.retained.join(', ')}\n\n${JSON.stringify(revision.plan, null, 2)}` }, signal);
+        if (client !== this.client || ctx !== this.ctx) return;
+        await request(job, ctx.sessionManager.getSessionId(), client, 'revision', { decision: { id: challenge.id, binding: challenge.binding, generation: challenge.generation, accepted: accepted === true } });
       }
       if (action === 'review') {
         const challenge = status.publication;
@@ -146,8 +151,9 @@ export class BackgroundUI {
         const bytes = await privateBytes(proposal.diffPath, proposal.diffBytes);
         const proof = await privateBytes(proposal.evidencePath, 1048576);
         if (challenge.binding !== binding || digest(bytes) !== proposal.diffSha256 || bytes.length !== proposal.diffBytes || proposal.evidenceRef !== `publication-evidence@${digest(proof)}`) throw new Error('Publication evidence/binding changed; not approved.');
-        const accepted = await ctx.ui.confirm('¿Guardar este parche en segundo plano para integración MANUAL?', safeText(`Job: ${job.control.id}\n${JSON.stringify(proposal, null, 2)}\n\n${bytes.toString('utf8')}\n\nNO se integra en tu rama. Sin tests/review satisfactorios sigue SIN VERIFICACIÓN FUNCIONAL.`));
-        await request(job, ctx.sessionManager.getSessionId(), this.client, 'publication', { decision: { id: challenge.id, binding: challenge.binding, generation: challenge.generation, accepted: accepted === true } });
+        const accepted = await confirmPublication(ctx, proposal, bytes, signal);
+        if (client !== this.client || ctx !== this.ctx) return;
+        await request(job, ctx.sessionManager.getSessionId(), client, 'publication', { decision: { id: challenge.id, binding: challenge.binding, generation: challenge.generation, accepted: accepted === true } });
       }
       if (action === 'cancel') {
         if (!await ctx.ui.confirm('¿Cancelar este workflow en segundo plano?', job.control.id)) return;
@@ -155,15 +161,17 @@ export class BackgroundUI {
       }
       await this.poll();
     } else if (action !== 'inspect') throw new Error('Use /workflow list|inspect|reconnect|cancel|review|revise [job-id].');
-    ctx.ui.notify(safeText(JSON.stringify({ id: job.control.id, reachable: job.reachable, stage: !job.reachable && isLive(job.state?.stage) ? 'uncertain' : job.state?.stage, lastSavedState: job.state?.stage, runId: job.state?.runId, budget: job.state?.budget, error: job.state?.error }, null, 2)), 'info');
+    const details = JSON.stringify({ id: job.control.id, reachable: job.reachable, stage: !job.reachable && isLive(job.state?.stage) ? 'uncertain' : job.state?.stage, lastSavedState: job.state?.stage, runId: job.state?.runId, budget: job.state?.budget, error: job.state?.error }, null, 2);
+    if (action === 'inspect') await showWorkflowText(ctx, 'Estado en segundo plano', details);
+    else this.notice(details);
   }
   async cancelSelected(id: string): Promise<void> {
     const ctx = this.ctx, job = this.jobs.get(id); if (!ctx || !job) return;
     try {
       const status = await request(job, ctx.sessionManager.getSessionId(), this.client, 'status');
-      if (status.session !== ctx.sessionManager.getSessionId() || status.client !== this.client) { ctx.ui.notify('Run de otra instancia: usa /workflow reconnect para adoptar control explícitamente.', 'warning'); return; }
+      if (status.session !== ctx.sessionManager.getSessionId() || status.client !== this.client) { this.notice('Run de otra instancia: usa /workflow reconnect para adoptar control explícitamente.'); return; }
       await request(job, ctx.sessionManager.getSessionId(), this.client, 'cancel'); await this.poll();
-    } catch (error) { ctx.ui.notify(safeText(String(error)), 'error'); }
+    } catch (error) { if (ctx === this.ctx) this.notice(String(error)); }
   }
   async result(ctx: ExtensionContext, id: string): Promise<any> {
     await this.bind(ctx); const job = this.jobs.get(id);
@@ -191,6 +199,7 @@ export class BackgroundUI {
     clearInterval(this.timer); this.timer = undefined;
     const ctx = this.ctx, client = this.client, session = this.binding?.split('\0')[0];
     const jobs = [...this.jobs.values()]; this.jobs.clear(); this.restored.clear();
+    this.lifecycle.abort(); this.lifecycle = new AbortController();
     this.ctx = undefined; this.binding = undefined; this.client = randomUUID();
     if (!ctx) return;
     await Promise.all(jobs.map(async job => {

@@ -78,7 +78,6 @@ with tempfile.TemporaryDirectory(prefix='pi-background-tui-') as directory:
     try:
         start()
         os.write(master, b'/workflow-background-smoke\r')
-        wait('DAG guardado en')
         wait('Modelo ·'); output.clear(); os.write(master, b'\r')
         wait('Effort ·'); output.clear(); os.write(master, b'\r')
         wait('Activar límites de presupuesto'); output.clear(); os.write(master, b'\r')
@@ -92,11 +91,11 @@ with tempfile.TemporaryDirectory(prefix='pi-background-tui-') as directory:
         if REVISION:
             wait('awaiting_revision', timeout=30)
             os.write(master, f'/workflow revise {job}\r'.encode())
-            wait('Aprobar plan v2 en segundo plano'); os.write(master, b'\r')
+            wait('Aprobar plan v2 en segundo plano'); os.write(master, b'\x1b[B\x1b[B\r')
         if WRITER:
             wait('awaiting_publication', timeout=75 if MULTIPLE else 45)
             os.write(master, f'/workflow review {job}\r'.encode())
-            wait('Guardar este parche en segundo plano'); os.write(master, b'\r')
+            wait('Guardar este parche'); wait('No guardar'); os.write(master, b'\x1b[B\x1b[B\r')
         wait('completed', timeout=45 if REVISION else 25)
         collect(0.3)
         os.write(master, b'/workflow-background-assert\r')

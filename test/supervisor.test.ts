@@ -8,6 +8,7 @@ import { launchSupervisor, listJobs, request, readState, type Job } from '../src
 import { parsePlan } from '../src/plan.ts';
 import { loadHistory } from '../src/history.ts';
 import { BackgroundUI } from '../src/background-ui.ts';
+import { mockDialog } from './fixtures/dialog.ts';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { execFileSync } from 'node:child_process';
 
@@ -98,7 +99,7 @@ test('result import is globally at-most-once, foreign sessions do not receive na
   const context = (session: string) => {
     const entries: any[] = [];
     const pi = { appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }) } as unknown as ExtensionAPI;
-    const ctx = { cwd: f.cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => session, getEntries: () => entries }, ui: { notify() {}, confirm: async () => true } } as unknown as ExtensionContext;
+    const ctx = { cwd: f.cwd, mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => session, getEntries: () => entries }, ui: { confirm: async () => true, custom: mockDialog() } } as unknown as ExtensionContext;
     return { pi, ctx };
   };
   const owner = context('owner');
